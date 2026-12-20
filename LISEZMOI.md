@@ -37,6 +37,12 @@ Pour une mise à jour plus tard : **Add file → Upload files** et redépose les
 
 ## Étape 3 : synchroniser PC et téléphone (Supabase)
 
+> **Déjà fait** (20 décembre 2026) : projet Supabase `au-menu` créé (région Francfort), tables créées,
+> adresses de connexion réglées, URL et clé déjà dans `config.js`. Il te reste seulement, dans l'appli :
+> **Profil → Synchronisation**, entre ton e-mail, puis ouvre le lien reçu sur l'appareil à connecter.
+> (L'offre gratuite de Supabase ne permet pas d'ajouter le code à 6 chiffres dans l'e-mail : la connexion se fait par le lien.)
+> Le détail ci-dessous ne sert que si tu dois tout recréer.
+
 1. Crée un compte sur https://supabase.com puis **New project** (nom : `au-menu`, région : Europe (Paris ou Frankfurt),
    choisis un mot de passe de base de données et garde-le de côté). Attends 1 à 2 minutes.
 2. Menu de gauche **SQL Editor → New query** : copie tout le contenu du fichier `supabase.sql`, colle-le, clique **Run**.

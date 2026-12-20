@@ -293,8 +293,8 @@ function syncCard(){
    <div class="row"><button class="btn" data-act="sbsave">Connecter</button></div>${backupBlock()}</div>`;
   if(s.status==='deconnecte'||(s.status==='erreur'&&!s.email))return `<div class="sec">Synchronisation PC et téléphone</div><div class="plan sync warn">
    <h3><i></i>Connecte-toi pour synchroniser</h3>
-   <p style="margin:6px 0 0">Utilise la même adresse e-mail sur ton PC et ton téléphone. Tu reçois un code à 6 chiffres (ou un lien) par e-mail, pas de mot de passe.</p>
-   ${S.otp?`<p class="meta" style="margin:10px 0 0">Code envoyé à ${esc(S.otp)}.</p><label class="l" for="sb-code">Code reçu</label><form class="row" id="code-f"><input class="f" id="sb-code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456"><button class="btn">Valider</button></form><p><button class="btn sm ghost" data-act="otpback">Changer d'adresse</button></p>`
+   <p style="margin:6px 0 0">Utilise la même adresse e-mail sur ton PC et ton téléphone. Tu reçois un lien de connexion par e-mail, pas de mot de passe : ouvre-le sur l'appareil à connecter (depuis le navigateur du téléphone, puis rouvre l'appli).</p>
+   ${S.otp?`<p class="meta" style="margin:10px 0 0">E-mail envoyé à ${esc(S.otp)} : clique sur le lien qu'il contient.</p><label class="l" for="sb-code">Ou, si l'e-mail contient un code, saisis-le ici</label><form class="row" id="code-f"><input class="f" id="sb-code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456"><button class="btn">Valider</button></form><p><button class="btn sm ghost" data-act="otpback">Changer d'adresse</button></p>`
      :`<label class="l" for="sb-email">Adresse e-mail</label><form class="row" id="mail-f"><input class="f" id="sb-email" type="email" autocomplete="email" placeholder="toi@exemple.fr"><button class="btn">Recevoir le code</button></form>`}
    ${S.authErr||s.error?`<div class="note" style="margin-top:10px">${esc(S.authErr||s.error)}</div>`:''}
    <p><button class="btn sm ghost" data-act="sbclear">Changer de projet Supabase</button></p>${backupBlock()}</div>`;
