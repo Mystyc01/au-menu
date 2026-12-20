@@ -1,12 +1,12 @@
 // Au menu — application autonome (PWA). Interface, actions et branchements.
 import { createStore, COLS } from './sync.js';
-import { planWeek, swapOne, fridgeIdeas, storeFactor, pourToi, fruitsDuMoment, produitsDispo, magasinInfo, EXCLUS, PROD } from './engine.js';
+import { planWeek, swapOne, fridgeIdeas, storeFactor, pourToi, fruitsDuMoment, produitsDispo, magasinInfo, EXCLUS, PROD, pourMaSemaine, avecCeQueJai, explorer, nbRecettes, baseRecettes } from './engine.js';
 import { RECETTES, MAG_LISTE, GAMMES } from './data.js';
 import { MODELES, aiCfg, setAiCfg, aiReady, askJSON, aiError, SCHEMA_SEMAINE, SCHEMA_REPAS, SCHEMA_RECETTES, SCHEMA_RECETTE } from './ai.js';
 
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const TABS=['semaine','frigo','courses','recettes','profil'];
+const TABS=['semaine','idees','frigo','courses','recettes','profil'];
 const JOURS=['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'];
 const JL=['lundi','mardi','mercredi','jeudi','vendredi','samedi','dimanche'];
 const MOIS=['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
@@ -18,7 +18,8 @@ const DEF={prenom:'',magasin:'',budget:'',midis:[5,6],soirs:[0,1,2,3,4,5,6],temp
   legumes:[],fruits:[],exclus:[],styles:[],onboarded:0};
 const S={recipes:{},plan:{},shop:{},prefs:{},stock:{},tab:'semaine',wk:0,q:'',pq:'',envies:[],ideas:null,ideaErr:'',busy:false,
   gen:null,genErr:'',one:null,slot:null,view:null,cook:null,timer:null,install:null,
-  auth:{m:'login',err:'',msg:'',busy:false,email:''},ob:null,fy:null};
+  auth:{m:'login',err:'',msg:'',busy:false,email:''},ob:null,fy:null,
+  id:{m:'semaine',q:'',f:[],n:24,list:null,key:'',seed:0,extra:[],open:null}};
 let undoItem=null,toastT=0,wake=null,audio=null,profT=0,ctl=null;
 const store=createStore(()=>render());
 const refresh=()=>COLS.forEach(c=>S[c]=store.get(c));
@@ -141,7 +142,7 @@ function planCard(){
     const total=prop.repas.reduce((a,x)=>a+(+x.cout||0)*pers()/(+x.portions||pers()),0),bud=+p.budget?+p.budget*prop.repas.length/totalWanted():0;
     return `<div class="plan"><h3>Proposition${prop.source==='ia'?'<span class="ai-tag">Claude</span>':''}</h3>${prop.resume?`<p style="margin:0 0 8px">${esc(prop.resume)}</p>`:''}
     ${total?`<div class="meta"><b style="color:var(--ink)">≈ ${eur(total)}</b>${bud?' pour un budget de '+eur(bud):''}${p.magasin?' chez '+esc(p.magasin):''}</div>${bud?`<div class="bud"><i class="${total>bud?'over':''}" style="width:${Math.min(100,total/bud*100)}%"></i></div>`:''}`:''}
-    ${prop.repas.map((x,i)=>`<div class="pm"><div><small>${esc(slotLab(x.creneau))}</small><b>${esc(x.titre)}</b>
+    ${prop.repas.map((x,i)=>`<div class="pm${x.img?' wi':''}">${x.img?photo(x,'small','pmi'):''}<div><small>${esc(slotLab(x.creneau))}</small><b>${esc(x.titre)}</b>
       <div class="why">${x.temps?esc(x.temps)+' min':''}${x.cout?' · ≈ '+eur(+x.cout*pers()/(+x.portions||pers())):''}${x.pourquoi?' · '+esc(x.pourquoi):''}</div>
       ${x.frigo.length?`<div class="tags">${x.frigo.map(f=>`<span class="tag c">${esc(f)}</span>`).join('')}</div>`:''}</div>
       <div class="acts">${S.one===i?'<span class="spin" style="margin:12px"></span>':`<button data-act="pview" data-v="${i}">Voir</button><button data-act="pswap" data-v="${i}">Changer</button><button data-act="pdel" data-v="${i}" aria-label="Retirer ce repas">×</button>`}</div></div>`).join('')}
@@ -178,6 +179,80 @@ function vSemaine(){
   ${rows}`;
 }
 
+/* ---------- idées ---------- */
+const imgUrl=(x,size)=>!x?.img?'':/themealdb\.com/.test(x.img)?x.img+'/'+size:x.img;
+const photo=(x,size,cls)=>{const u=imgUrl(x,size);const pr=(x.prod||[]).map(id=>PROD[id]).find(p=>p&&!['oignon','ail','citron'].includes(p.id));
+  return u?`<img class="${cls}" src="${esc(u)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'${cls} ph',textContent:'🍲'}))">`
+   :`<div class="${cls} ph">${pr?(pr.e||'🍲'):'🍲'}</div>`};
+const ID_MODES=[['semaine','Pour ma semaine'],['jai','Avec ce que j\'ai'],['explorer','Explorer']];
+const ID_FILTRES=[['veg','Végétarien'],['poisson','Poisson'],['volaille','Volaille'],['rapide','Rapide'],['soupe','Soupes'],['monde','Du monde'],['asiatique','Asiatique'],['indien','Indien'],['italien','Italien'],['oriental','Oriental'],['mexicain','Mexicain'],['francais','Français']];
+function plannedRecipes(){
+  return week(S.wk).flatMap(d=>{const p=S.plan[key(d)]||{};return ['midi','soir'].map(n=>p[n]?.r&&S.recipes[p[n].r]).filter(Boolean)});
+}
+function haveList(){
+  const ck=new Set(S.prefs[chkId()]?.k||[]),out=Object.values(S.stock).map(s=>s.n);
+  Object.values(S.shop).forEach(s=>out.push(s.n));
+  shopping().list.filter(x=>ck.has(x.id)).forEach(x=>out.push(x.n));
+  (S.id.extra||[]).forEach(x=>out.push(x));
+  return [...new Set(out.map(s=>String(s).trim()).filter(Boolean))];
+}
+function ideaList(){
+  const I=S.id,k=[I.m,I.q,I.f.join(','),S.wk,I.seed,(I.extra||[]).join(',')].join('|');
+  if(I.key===k&&I.list)return I.list;
+  const ctx={recipes:recs(),profile:prof(),month:monday(S.wk).getMonth()+1,stock:stockL()};
+  I.list=I.m==='semaine'?(plannedRecipes().length?pourMaSemaine({...ctx,planned:plannedRecipes()},8):pourToi(ctx,8))
+    :I.m==='jai'?avecCeQueJai({...ctx,have:haveList()},12):explorer(ctx,I.q,I.f,I.n);
+  I.key=k;return I.list;
+}
+const inCarnet=x=>recs().some(r=>nkey(r.titre)===nkey(x.titre));
+function ideaCard(x,i){
+  return `<div class="ic">${photo(x,'small','icp')}<div class="icb">
+   <h3><button class="lk" data-act="idview" data-v="${i}">${esc(x.titre)}</button></h3>
+   <div class="meta">${x.temps?esc(x.temps)+' min':''}${x.cout?' · ≈ '+eur(+x.cout*pers()/(+x.portions||4)):''}${x.pourquoi?' · '+esc(x.pourquoi):''}</div>
+   ${x.manque?(x.manque.length?`<div class="mq">Il te manque : ${esc(x.manque.join(', '))}</div>`:'<div class="mq ok">Tu as tout ce qu\'il faut</div>'):''}
+   <div class="ica"><button class="btn sm alt" data-act="idview" data-v="${i}">Voir</button><button class="btn sm" data-act="idplan" data-v="${i}">Planifier</button>
+   <button class="btn sm ghost" data-act="idadd" data-v="${i}" ${inCarnet(x)?'disabled':''}>${inCarnet(x)?'Dans le carnet':'+ Carnet'}</button></div></div></div>`;
+}
+function vIdees(){
+  const I=S.id,l=ideaList(),pl=plannedRecipes(),have=I.m==='jai'?haveList():[];
+  const head=`<div class="bar"><h2>Idées de plats</h2></div>
+   <div class="segt" role="tablist">${ID_MODES.map(([v,t])=>`<button role="tab" data-act="idmode" data-v="${v}" aria-selected="${I.m===v}">${t}</button>`).join('')}</div>`;
+  let intro='';
+  if(I.m==='semaine')intro=`<p class="meta">${pl.length?`D'après les ${pl.length} repas prévus ${S.wk===0?'cette semaine':S.wk===1?'la semaine prochaine':'cette semaine-là'} : des plats qui réutilisent les mêmes produits frais (moins de gaspillage), avec d'autres protéines, selon tes goûts et la saison.`:`Aucun repas prévu ${S.wk===0?'cette semaine':'cette semaine-là'} : voici des idées selon tes goûts, la saison et ton magasin.`}</p>
+    <div class="row" style="margin-bottom:12px"><button class="btn sm ghost" data-act="wk" data-v="-1" aria-label="Semaine précédente">‹</button><span class="meta" style="align-self:center">${S.wk===0?'Cette semaine':S.wk===1?'Semaine prochaine':'Semaine du '+fdate(monday(S.wk))}</span><button class="btn sm ghost" data-act="wk" data-v="1" aria-label="Semaine suivante">›</button></div>`;
+  if(I.m==='jai')intro=`<p class="meta">Des plats avec ce que tu as déjà : ton frigo, ta liste de courses et les articles cochés.</p>
+    <div class="chips" style="margin-bottom:8px">${have.slice(0,30).map(h=>S.id.extra.includes(h)?`<button class="chip sm" data-act="idxtra" data-v="${esc(h)}" aria-label="Retirer ${esc(h)}">${esc(h)} ×</button>`:`<span class="chip sm">${esc(h)}</span>`).join('')||'<span class="meta">Rien pour l\'instant : ajoute des produits ci-dessous, dans Frigo ou dans Courses.</span>'}</div>
+    <form class="row" id="have-f" style="margin-bottom:12px"><input class="f" id="have-in" placeholder="Ajouter un produit (ex. courgette, riz)" autocomplete="off"><button class="btn">Ajouter</button></form>`;
+  if(I.m==='explorer')intro=`<input class="f" id="idq" type="search" autocomplete="off" placeholder="Un plat, un ingrédient, une cuisine…" value="${esc(I.q)}" aria-label="Chercher une recette">
+    <div class="chips" style="margin:10px 0 12px">${ID_FILTRES.map(([v,t])=>`<button class="chip sm" data-act="idf" data-v="${v}" aria-pressed="${I.f.includes(v)}">${t}</button>`).join('')}</div>`;
+  const body=l.length?`<div class="icg">${l.map(ideaCard).join('')}</div>`
+    :`<div class="note">${I.m==='jai'?'Aucun plat ne correspond encore : ajoute quelques produits que tu as.':'Aucune recette ne correspond : retire un filtre ou change ta recherche.'}</div>`;
+  const more=I.m==='explorer'?(l.length>=I.n?'<p><button class="btn alt wide" data-act="idmore">Voir plus de recettes</button></p>':'')
+    :l.length?'<p><button class="btn alt wide" data-act="idre">Autres idées</button></p>':'';
+  return head+intro+`<div id="idlist">${body}${more}</div><p class="hint">${nbRecettes()} recettes intégrées, dont les recettes du monde traduites en français. Photos : TheMealDB.</p>`;
+}
+function showIdea(i){
+  const x=S.id.list?.[+i];if(!x)return;const k=pers()/(+x.portions||4);S.id.open=+i;
+  openSheet(`${photo(x,'medium','shimg')}`+sheetHead(esc(x.titre))+`<div class="meta">${x.temps?esc(x.temps)+' min':''}${x.cout?' · ≈ '+eur(+x.cout*k):''} · pour ${pers()} pers.</div>
+   ${x.tags.length?`<div class="tags">${x.tags.map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>`:''}
+   ${x.pourquoi?`<p class="meta">${esc(x.pourquoi)}</p>`:''}
+   <div class="row" style="margin:14px 0"><button class="btn" data-act="idplan" data-v="${i}" style="flex:1">Planifier</button><button class="btn alt" data-act="idadd" data-v="${i}" style="flex:1" ${inCarnet(x)?'disabled':''}>${inCarnet(x)?'Dans le carnet':'Ajouter au carnet'}</button></div>
+   <h3 style="font-size:22px">Ingrédients</h3>${ingList(x.ing,k)}
+   <h3 style="font-size:22px;margin-top:14px">Préparation</h3><ol class="st">${x.etapes.map(l=>`<li>${esc(l)}</li>`).join('')}</ol>`);
+}
+// Ajoute une idée au carnet (ou retrouve la recette déjà présente) et renvoie son identifiant.
+function toCarnet(x){
+  const ex=recs().find(r=>nkey(r.titre)===nkey(x.titre));if(ex)return ex.id;
+  const id=uid();store.set('recipes',id,{titre:x.titre,temps:x.temps,portions:x.portions,cout:x.cout,tags:x.tags,ing:x.ing,etapes:x.etapes,img:x.img||'',at:Date.now()});return id;
+}
+function planSheet(i){
+  const x=S.id.list?.[+i];if(!x)return;S.id.open=+i;
+  const free=[...wanted(0),...wanted(1)].slice(0,14);
+  openSheet(sheetHead('Planifier')+`<p class="meta" style="margin-top:0">${esc(x.titre)} : choisis un repas libre.</p>
+   ${free.length?free.map(s=>`<button class="pk" data-act="idslot" data-v="${esc(s.id)}"><b>${esc(slotLab(s.id))}</b><span class="meta">${s.d<monday(1)?'cette semaine':'semaine prochaine'}</span></button>`).join('')
+   :'<div class="note">Aucun repas libre ces deux semaines. Tu peux retirer un repas dans l\'onglet Semaine.</div>'}`);
+}
+
 /* ---------- frigo ---------- */
 function vFrigo(){
   const l=stockL(),r=S.ideas;
@@ -199,7 +274,7 @@ function vFrigo(){
 }
 
 /* ---------- recettes ---------- */
-const recCard=r=>`<button class="rc" data-act="rec" data-v="${esc(r.id)}"><h3>${esc(r.titre)}</h3><div class="meta">${r.temps?esc(r.temps)+' min · ':''}${esc(r.portions||2)} portions${r.cout?' · ≈ '+eur(+r.cout):''}</div>${(r.tags||[]).length?`<div class="tags">${r.tags.map(t=>`<span class="tag${t==='Claude'?' c':''}">${esc(t)}</span>`).join('')}</div>`:''}</button>`;
+const recCard=r=>`<button class="rc${r.img?' wi':''}" data-act="rec" data-v="${esc(r.id)}">${r.img?photo(r,'small','rci'):''}<h3>${esc(r.titre)}</h3><div class="meta">${r.temps?esc(r.temps)+' min · ':''}${esc(r.portions||2)} portions${r.cout?' · ≈ '+eur(+r.cout):''}</div>${(r.tags||[]).length?`<div class="tags">${r.tags.map(t=>`<span class="tag${t==='Claude'?' c':''}">${esc(t)}</span>`).join('')}</div>`:''}</button>`;
 function listHtml(){
   const q=nkey(S.q),l=recs().filter(r=>!q||nkey([r.titre,...(r.tags||[]),...(r.ing||[])].join(' ')).includes(q));
   return l.length?l.map(recCard).join(''):`<p class="meta">Aucune recette ne correspond à « ${esc(S.q)} ».</p>`;
@@ -216,12 +291,12 @@ function fyHtml(){
 }
 function vRecettes(){
   if(!recs().length)return `<div class="empty">${bowl}<h3>Ton carnet est vide</h3><p>Les recettes de tes menus validés s'ajoutent ici automatiquement. Tu peux aussi ajouter ou importer tes plats.</p>
-    <div class="acts"><button class="btn" data-act="new">Créer une recette</button><button class="btn alt" data-act="import">Importer une recette</button></div></div>${fyHtml()}`;
+    <div class="acts"><button class="btn" data-act="new">Créer une recette</button><button class="btn alt" data-act="import">Importer une recette</button><button class="btn ghost" data-act="tab" data-v="idees">Trouver des idées</button></div></div>`;
   return `<div class="bar"><h2>Recettes</h2><button class="btn sm alt" data-act="import">Importer</button><button class="btn sm" data-act="new">+ Nouvelle</button></div>
   <input class="f" id="q" type="search" placeholder="Chercher un plat, un ingrédient…" value="${esc(S.q)}" aria-label="Chercher une recette" style="margin-bottom:14px">
-  ${S.q?'':fyHtml()}${S.q?'':'<div class="sec">Mon carnet</div>'}
+  ${S.q?'':`<button class="idl" data-act="tab" data-v="idees"><b>Envie de nouveauté ?</b><span>${nbRecettes()} recettes avec photos dans l'onglet Idées ›</span></button>`}
   <div id="rlist">${listHtml()}</div>
-  <p class="hint">${RECETTES.length} recettes de base sont aussi utilisées par le moteur de menus ; celles que tu valides rejoignent ton carnet.</p>`;
+  <p class="hint">Ton carnet. Le moteur de menus puise aussi dans ${nbRecettes()} recettes intégrées ; celles que tu valides rejoignent ce carnet.</p>`;
 }
 
 /* ---------- courses ---------- */
@@ -490,7 +565,7 @@ function renderGate(g){
 }
 
 /* ---------- rendu ---------- */
-const KEEP=['shop-in','q','wish','st-in','st-q','restore'];
+const KEEP=['shop-in','q','wish','st-in','st-q','restore','idq','have-in'];
 function render(){
   refresh();
   const g=gateMode();renderGate(g);if(g)return;
@@ -498,7 +573,7 @@ function render(){
   const foc=document.activeElement,fid=foc&&$('#view').contains(foc)?foc.id:null,sel=foc?.selectionStart;
   const keep={};[...KEEP,fid].forEach(i=>{const e=i&&document.getElementById(i);if(e&&'value' in e&&e.type!=='checkbox'&&e.tagName!=='SELECT')keep[i]=e.value});
   const sc=$('#main').scrollTop,same=render.last===S.tab+S.wk;
-  $('#view').innerHTML=({semaine:vSemaine,frigo:vFrigo,courses:vCourses,recettes:vRecettes,profil:vProfil})[S.tab]();
+  $('#view').innerHTML=({semaine:vSemaine,idees:vIdees,frigo:vFrigo,courses:vCourses,recettes:vRecettes,profil:vProfil})[S.tab]();
   Object.entries(keep).forEach(([i,v])=>{const e=document.getElementById(i);if(e)e.value=v});
   if(fid){const e=document.getElementById(fid);if(e){e.focus();try{e.setSelectionRange(sel,sel)}catch{}}}
   $('#main').scrollTop=same?sc:0;render.last=S.tab+S.wk;
@@ -511,7 +586,7 @@ function showRecipe(id,p,keepScroll){
   const r=S.recipes[id];if(!r){closeSheet();return}
   p=p||+r.portions||2;S.view={id,p};const k=p/(+r.portions||p);
   const st=$('#sheet-in').scrollTop;
-  openSheet(sheetHead(esc(r.titre))+`<div class="meta">${r.temps?esc(r.temps)+' min':''}${r.cout?' · ≈ '+eur(+r.cout*k):''}</div>
+  openSheet((r.img?photo(r,'medium','shimg'):'')+sheetHead(esc(r.titre))+`<div class="meta">${r.temps?esc(r.temps)+' min':''}${r.cout?' · ≈ '+eur(+r.cout*k):''}</div>
    ${(r.tags||[]).length?`<div class="tags">${r.tags.map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>`:''}
    <p style="margin:16px 0"><button class="btn" data-act="cook" data-v="${esc(id)}">Cuisiner pas à pas</button></p>
    <div class="bar" style="margin-top:18px"><h3 style="font-size:22px;flex:1">Ingrédients</h3><span class="step"><button data-act="scale" data-v="-1" aria-label="Moins de portions">−</button><b>${p} portions</b><button data-act="scale" data-v="1" aria-label="Plus de portions">+</button></span></div>
@@ -540,7 +615,7 @@ const readForm=()=>({id:$('#f-id')?.value,titre:$('#f-titre')?.value,temps:$('#f
 const toForm=r=>({titre:r.titre,temps:r.temps,portions:r.portions,cout:r.cout,tags:(r.tags||[]).join(', '),ing:(r.ing||[]).join('\n'),etapes:(r.etapes||[]).join('\n')});
 function showProp(i){
   const x=S.prefs[propId()]?.repas?.[i];if(!x)return;
-  openSheet(sheetHead(esc(x.titre))+`<div class="meta">${esc(slotLab(x.creneau))}${x.temps?' · '+esc(x.temps)+' min':''} · ${esc(x.portions)} portions${x.cout?' · ≈ '+eur(+x.cout):''}</div>
+  openSheet((x.img?photo(x,'medium','shimg'):'')+sheetHead(esc(x.titre))+`<div class="meta">${esc(slotLab(x.creneau))}${x.temps?' · '+esc(x.temps)+' min':''} · ${esc(x.portions)} portions${x.cout?' · ≈ '+eur(+x.cout):''}</div>
    ${x.pourquoi?`<p>${esc(x.pourquoi)}</p>`:''}<h3 style="font-size:22px;margin-top:14px">Ingrédients</h3>${ingList(x.ing,1)}
    <h3 style="font-size:22px;margin-top:14px">Préparation</h3><ol class="st">${x.etapes.map(l=>`<li>${esc(l)}</li>`).join('')}</ol>`);
 }
@@ -667,7 +742,7 @@ function validate(){
   prop.repas.forEach(x=>{
     let id=x.id&&S.recipes[x.id]?x.id:byName[nkey(x.titre)];
     if(!id){id=uid();byName[nkey(x.titre)]=id;
-      store.set('recipes',id,{titre:x.titre,temps:x.temps,portions:x.portions,cout:x.cout,tags:[...x.tags,...(prop.source==='ia'?['Claude']:[])].slice(0,5),ing:x.ing,etapes:x.etapes,at:Date.now()})}
+      store.set('recipes',id,{titre:x.titre,temps:x.temps,portions:x.portions,cout:x.cout,tags:[...x.tags,...(prop.source==='ia'?['Claude']:[])].slice(0,5),ing:x.ing,etapes:x.etapes,img:x.img||'',at:Date.now()})}
     const [k,n]=x.creneau.split('|');(byDay[k]=byDay[k]||{...(S.plan[k]||{})})[n]={r:id};
   });
   Object.entries(byDay).forEach(([k,v])=>store.set('plan',k,v));
@@ -763,6 +838,17 @@ const A={
   aushow:(v,b)=>{const i=document.getElementById(v);if(!i)return;const show=i.type==='password';i.type=show?'text':'password';b.textContent=show?'Masquer':'Afficher'},
   nplater:()=>{S.auth.err='';store.endRecovery()},
   pwsheet:()=>openSheet(sheetHead('Changer mon mot de passe')+`<form id="pw-f">${pwField('pw1','Nouveau mot de passe (8 caractères minimum)','new-password')}${pwField('pw2','Confirme-le','new-password')}<p style="margin-top:18px"><button class="btn wide">Enregistrer</button></p></form>`),
+  // onglet Idées
+  idmode:v=>{S.id.m=v;S.id.n=24;render()},
+  idf:v=>{S.id.f=tog(S.id.f,v);S.id.n=24;render()},
+  idmore:()=>{S.id.n+=24;render()},
+  idre:()=>{S.id.seed++;render()},
+  idview:v=>showIdea(v),
+  idadd:v=>{const x=S.id.list?.[+v];if(!x)return;toCarnet(x);toast('Ajoutée à ton carnet');if(!$('#sheet').hidden)showIdea(v)},
+  idplan:v=>planSheet(v),
+  idslot:v=>{const x=S.id.list?.[S.id.open];if(!x)return;const rid=toCarnet(x),[k,n]=v.split('|');
+    store.set('plan',k,{...(S.plan[k]||{}),[n]:{r:rid}});closeSheet();toast(x.titre+' : '+slotLab(v))},
+  idxtra:v=>{S.id.extra=S.id.extra.filter(x=>x!==v);render()},
   // idées et fruits
   fytake:v=>{const x=S.fy?.[+v];if(!x||x.added)return;const {added,pourquoi,...r}=x;store.set('recipes',uid(),{...r,at:Date.now()});x.added=true;toast('Ajoutée à ton carnet')},
   fymore:()=>{S.fy=null;render()},
@@ -804,6 +890,7 @@ document.addEventListener('submit',async e=>{
     showRecipe(rid);toast('Recette enregistrée')}
   if(id==='shop-f'){const i=$('#shop-in'),v=i.value.trim();if(!v)return;i.value='';store.set('shop',uid(),{n:v,done:false,at:Date.now()});setTimeout(()=>$('#shop-in')?.focus())}
   if(id==='st-f'){const i=$('#st-in'),q=$('#st-q'),v=i.value.trim();if(!v)return;const qq=q.value.trim();i.value='';q.value='';store.set('stock',uid(),{n:v,q:qq,vite:false,at:Date.now()});setTimeout(()=>$('#st-in')?.focus())}
+  if(id==='have-f'){const i=$('#have-in'),v=i.value.trim();if(!v)return;i.value='';S.id.extra=[...new Set([...S.id.extra,...v.split(/[,;]/).map(x=>x.trim()).filter(Boolean)])];render();setTimeout(()=>$('#have-in')?.focus())}
   if(id==='free-f'){const v=$('#free').value.trim();if(v)setSlot({t:v})}
   const mail=()=>{const m=($('#au-email')?.value||'').trim();S.auth.email=m;return m};
   if(id==='au-f'){const m=mail(),pw=$('#au-pw').value;if(!m||!pw)return;
@@ -821,6 +908,7 @@ document.addEventListener('input',e=>{
   const t=e.target,id=t.id;
   if(id==='q'){S.q=t.value;$('#rlist').innerHTML=listHtml()}
   if(id==='pq'){S.pq=t.value;$('#plist').innerHTML=pickList()}
+  if(id==='idq'){S.id.q=t.value;S.id.n=24;clearTimeout(S.id.t);S.id.t=setTimeout(()=>{const l=$('#idlist');if(!l)return;const tmp=document.createElement('div');tmp.innerHTML=vIdees();l.replaceWith(tmp.querySelector('#idlist'))},250)}
   if(S.ob){const d=S.ob.d;
     if(id==='ob-prenom')d.prenom=t.value.trim();
     if(id==='ob-eviter')d.eviter=t.value;
