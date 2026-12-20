@@ -1,5 +1,5 @@
 // Service worker : l'appli s'ouvre et fonctionne même sans connexion.
-const VERSION = 'au-menu-v2';
+const VERSION = 'au-menu-v3';
 const SHELL = ['./','index.html','styles.css','app.js','engine.js','data.js','monde.js','photos.js','sync.js','ai.js','config.js','manifest.webmanifest','icons/icon-192.png','icons/icon-512.png'];
 
 self.addEventListener('install', e => {
