@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Au menu</title>
+<meta name="description" content="Planifie tes repas de la semaine selon la saison, ton frigo, ton budget et ton magasin. Liste de courses automatique et mode cuisine.">
+<meta name="theme-color" content="#d63f27">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Au menu</h1>
+    <p><span id="hdate">Tes repas de la semaine</span> <span id="sync"></span></p>
+    <div class="today" id="today"></div>
+  </div>
+  <svg viewBox="0 0 120 100" aria-hidden="true">
+    <ellipse cx="60" cy="90" rx="46" ry="6" fill="#000" opacity=".15"/>
+    <path d="M14 46h92c0 26-20 42-46 42S14 72 14 46z" fill="#fff"/>
+    <path d="M60 88c-22 0-40-12-45-30 8 16 26 24 45 24s37-8 45-24c-5 18-23 30-45 30z" fill="#e9d2c8"/>
+    <ellipse cx="60" cy="46" rx="46" ry="9" fill="#f4b63f"/>
+    <circle cx="44" cy="44" r="7" fill="#e2553d"/><circle cx="64" cy="47" r="6" fill="#e2553d"/><circle cx="79" cy="43" r="5" fill="#e2553d"/>
+    <path d="M52 40c4-6 10-7 14-4-5 1-9 3-14 4z" fill="#2e6a3c"/><path d="M84 47c3-5 8-5 11-2-4 0-7 1-11 2z" fill="#2e6a3c"/>
+    <path d="M44 30c-4-6 4-10 0-17M58 28c-4-6 4-10 0-17M72 30c-4-6 4-10 0-17" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" opacity=".7"/>
+  </svg>
+</header>
+<main id="main"><div class="wrap" id="view"><p class="meta">Chargement…</p></div></main>
+<nav class="tabs" aria-label="Sections">
+  <button data-act="tab" data-v="semaine"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Semaine</button>
+  <button data-act="tab" data-v="frigo"><svg viewBox="0 0 24 24"><rect x="5" y="2.5" width="14" height="19" rx="3"/><path d="M5 10h14M9 6v2M9 13v3"/></svg>Frigo</button>
+  <button data-act="tab" data-v="courses"><svg viewBox="0 0 24 24"><path d="M3 4h2l2.4 11h11L21 7H6.2"/><circle cx="9" cy="19.5" r="1.5"/><circle cx="17" cy="19.5" r="1.5"/></svg>Courses</button>
+  <button data-act="tab" data-v="recettes"><svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11M9 8h6"/></svg>Recettes</button>
+  <button data-act="tab" data-v="profil"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>Profil</button>
+</nav>
+<div id="sheet" hidden><div class="sh" id="sheet-in" role="dialog" aria-modal="true"></div></div>
+<div id="toast" hidden><span id="toast-t"></span><button data-act="undo" id="toast-b">Annuler</button></div>
+<datalist id="mags"><option value="Lidl"><option value="Aldi"><option value="Leclerc"><option value="Carrefour"><option value="Carrefour Market"><option value="Auchan"><option value="Intermarché"><option value="Super U"><option value="Monoprix"><option value="Casino"><option value="Netto"><option value="Grand Frais"><option value="Biocoop"><option value="Marché + supermarché"></datalist>
+<noscript><p style="padding:20px">Au menu a besoin de JavaScript pour fonctionner.</p></noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

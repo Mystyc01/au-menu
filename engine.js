@@ -1,0 +1,175 @@
+// Moteur de menus intégré : choisit des recettes selon la saison, le frigo,
+// le budget, le magasin, les goûts et la variété. Fonctionne hors ligne, sans IA.
+import { SAISON, MAGASINS, RECETTES } from './data.js';
+
+export const norm = s => String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+  .replace(/œ/g,'oe').replace(/\(.*?\)/g,'').replace(/s\b/g,'').replace(/[^a-z0-9 -]/g,' ').replace(/\s+/g,' ').trim();
+
+const SKEYS = Object.keys(SAISON).sort((a,b)=>b.length-a.length);
+const MEAT = ['porc','boeuf','volaille','agneau'];
+const PROT = ['porc','boeuf','volaille','agneau','poisson','veg'];
+const MOIS = ['janvier','février','mars','avril','mai','juin','juillet','août','septembre','octobre','novembre','décembre'];
+const STOP = new Set(['avec','pour','sans','une','des','les','plat','repas','cette','semaine','envie','envies','aime','manger','beaucoup','plus','moins','peu','bien','dans','soir','midi']);
+const SYN = {vege:'veg',vegetarien:'veg',vegetarienne:'veg',veggie:'veg',vegan:'vegan',poisson:'poisson',viande:'viande',rapide:'rapide',soupe:'soupe',salade:'salade',four:'four',
+  leger:'leger',legere:'leger',gourmand:'gourmand',asiatique:'asiatique',indien:'indien',italien:'italien',mexicain:'mexicain',oriental:'oriental',gratin:'gratin',mijote:'mijote',pate:'pate',poulet:'volaille',boeuf:'boeuf',porc:'porc'};
+
+// Produit de saison concerné par un ingrédient (clé du calendrier) ou null.
+export function produit(n){ const k=norm(n); for(const s of SKEYS){ if(k.includes(norm(s))) return s } return null }
+
+export function storeFactor(m){ const k=norm(m); if(!k) return 1; for(const [n,f] of Object.entries(MAGASINS)){ if(k.includes(norm(n))) return f } return 1 }
+
+// Toutes les recettes candidates : la base intégrée + le carnet de l'utilisateur.
+export function pool(userRecipes){
+  const base = RECETTES.map((r,i)=>({...r,id:'base-'+i,base:true,cout:+(r.c*r.portions).toFixed(2)}));
+  const mine = userRecipes.map(r=>({...r,tags:r.tags||[],ing:r.ing||[],etapes:r.etapes||[],cout:+r.cout||2*(+r.portions||2)}));
+  const names = new Set(mine.map(r=>norm(r.titre)));
+  return [...mine, ...base.filter(r=>!names.has(norm(r.titre)))];
+}
+
+function regimeOk(r,p){
+  const t=new Set(r.tags.map(norm)), txt=norm(r.titre+' '+r.ing.join(' '));
+  const reg=p.regimes||[];
+  const meat=MEAT.some(m=>t.has(m)), fish=t.has('poisson')||t.has('fruits-mer');
+  if(reg.includes('Végétarien')&&(meat||fish)) return false;
+  if(reg.includes('Pescetarien')&&meat) return false;
+  if((reg.includes('Sans porc')||reg.includes('Halal'))&&(t.has('porc')||/lardon|jambon|chorizo|saucisse|poitrine|bacon/.test(txt))) return false;
+  if(reg.includes('Sans gluten')&&t.has('gluten')) return false;
+  if(reg.includes('Sans lactose')&&t.has('lactose')) return false;
+  const ev=words(p.eviter);
+  if(ev.some(w=>txt.includes(w)||norm(r.tags.join(' ')).includes(w))) return false;
+  return true;
+}
+function words(s){ return norm(s).split(/[ ,;\/]+/).filter(w=>w.length>=3&&!STOP.has(w)).map(w=>SYN[w]||w) }
+function wishParse(s){
+  const t=norm(s), no=[], yes=[];
+  (t.match(/(?:pas de|sans|pas d) ?([a-z0-9-]+)/g)||[]).forEach(m=>no.push(m.replace(/^(pas de|sans|pas d) ?/,'')));
+  const rest=t.replace(/(?:pas de|sans|pas d) ?[a-z0-9-]+/g,' ');
+  words(rest).forEach(w=>yes.push(w));
+  return {yes,no:no.map(w=>SYN[w]||w)};
+}
+const hay=r=>norm(r.titre+' '+r.tags.join(' ')+' '+r.ing.join(' '));
+const protein=r=>PROT.find(p=>r.tags.map(norm).includes(p))||(r.tags.includes('vegan')?'veg':'autre');
+
+function analyse(r,month,stockKeys){
+  const inS=[],outS=[],used=[];
+  r.ing.forEach(i=>{
+    const p=produit(i); if(p){ (SAISON[p].includes(month)?inS:outS).push(p) }
+    const k=norm(i); stockKeys.forEach(s=>{ if(s.k.length>2&&k.includes(s.k)&&!used.includes(s)) used.push(s) });
+  });
+  return {inS:[...new Set(inS)],outS:[...new Set(outS)],used};
+}
+
+/**
+ * Compose les repas des créneaux donnés.
+ * ctx: {slots:[{id,i(0=lundi),n}], recipes, profile, pers, stock:[{n,vite}], recent:[titres], wish, month(1-12), magasin}
+ */
+export function planWeek(ctx){
+  const p=ctx.profile, f=storeFactor(p.magasin), month=ctx.month;
+  const stockKeys=(ctx.stock||[]).map(s=>({n:s.n,k:norm(s.n),vite:!!s.vite}));
+  const recent=new Set((ctx.recent||[]).map(norm));
+  const wish=wishParse(ctx.wish||''), aime=words(p.aime);
+  const all=pool(ctx.recipes).filter(r=>regimeOk(r,p)&&!wish.no.some(w=>hay(r).includes(w)));
+  all.forEach(r=>{ r._a=analyse(r,month,stockKeys); r._h=hay(r); r._p=protein(r) });
+  const budget=+p.budget||0, perMeal=budget?budget/Math.max(1,(p.midis||[]).length+(p.soirs||[]).length):0;
+  const costFor=r=>(+r.cout||0)*f*ctx.pers/(+r.portions||4);
+  const chosen=[], usedFresh={}, protCount={}, wishLeft=new Set(wish.yes);
+
+  function score(r,slot,extraEx){
+    if(chosen.some(c=>c.r.id===r.id)||extraEx?.has(r.id)) return -1e9;
+    const weekend=slot.i>=5, lim=+p.temps||30;
+    if(!weekend&&lim<90&&(+r.temps||30)>lim) return -1e9;
+    let s=Math.random()*1.5;
+    const a=r._a;
+    s+=2*a.inS.length-3.5*a.outS.length;
+    a.used.forEach(u=>{ s+=u.vite?4.5:2.5 });
+    aime.forEach(w=>{ if(r._h.includes(w)) s+=1.8 });
+    wishLeft.forEach(w=>{ if(r._h.includes(w)) s+=5 });
+    if(recent.has(norm(r.titre))) s-=8;
+    if(!r.base) s+=1;
+    if(p.niveau==='Débutant'&&(r.etapes||[]).length>4) s-=1;
+    if(slot.n==='midi'&&!weekend&&r.tags.includes('emporter')) s+=1.5;
+    if(weekend&&(r.tags.includes('gourmand')||r.tags.includes('mijote'))) s+=1;
+    if(perMeal){ const ratio=costFor(r)/perMeal; if(ratio>1) s-=5*(ratio-1); else s+=0.8*(1-ratio) }
+    const pc=protCount[r._p]||0; s-=pc>=1?2.2*pc:0;
+    if((p.regimes||[]).includes('Flexitarien')&&MEAT.includes(r._p)&&chosen.filter(c=>MEAT.includes(c.r._p)).length>=3) s-=6;
+    const last=chosen[chosen.length-1]; if(last&&last.r._p===r._p) s-=2;
+    let syn=0; r.ing.forEach(i=>{ const pr=produit(i); if(pr&&usedFresh[pr]) syn++ }); s+=Math.min(3,syn)*1.2;
+    return s;
+  }
+  function take(slot,r){
+    chosen.push({slot,r}); protCount[r._p]=(protCount[r._p]||0)+1;
+    r.ing.forEach(i=>{ const pr=produit(i); if(pr) usedFresh[pr]=(usedFresh[pr]||[]).concat(r.titre) });
+    wishLeft.forEach(w=>{ if(r._h.includes(w)) wishLeft.delete(w) });
+  }
+  const best=(slot,ex)=>{ let b=null,bs=-1e8; for(const r of all){ const s=score(r,slot,ex); if(s>bs){bs=s;b=r} } return b };
+  ctx.slots.forEach(slot=>{ const r=best(slot); if(r) take(slot,r) });
+
+  // Ajustement au budget : remplace les repas les plus chers tant que le total dépasse.
+  if(budget){
+    const target=budget*ctx.slots.length/Math.max(1,(p.midis||[]).length+(p.soirs||[]).length);
+    for(let k=0;k<6;k++){
+      const tot=chosen.reduce((a,c)=>a+costFor(c.r),0); if(tot<=target*1.03) break;
+      const ex=[...chosen].sort((a,b)=>costFor(b.r)-costFor(a.r))[0];
+      const idx=chosen.indexOf(ex); chosen.splice(idx,1); protCount[ex.r._p]--;
+      let b=null,bs=-1e8; for(const r of all){ if(costFor(r)>=costFor(ex.r)*0.8) continue; const s=score(r,ex.slot); if(s>bs){bs=s;b=r} }
+      chosen.splice(idx,0,{slot:ex.slot,r:b||ex.r}); protCount[(b||ex.r)._p]=(protCount[(b||ex.r)._p]||0)+1;
+    }
+  }
+  return finish(chosen,ctx,costFor,usedFresh,stockKeys);
+}
+
+// Propose un autre repas pour un créneau, différent des repas retenus.
+export function swapOne(ctx,creneau,keepTitles,current){
+  const slot=ctx.slots.find(s=>s.id===creneau)||{id:creneau,i:0,n:'soir'};
+  const r=planWeek({...ctx,slots:[slot],recent:[...(ctx.recent||[]),...keepTitles,current]});
+  return r.repas[0]||null;
+}
+
+function reasons(r,cost,perMeal){
+  const out=[];
+  if(r._a.used.length) out.push('utilise ton frigo : '+r._a.used.map(u=>u.n).join(', '));
+  if(r._a.inS.length) out.push('de saison : '+r._a.inS.slice(0,2).join(', '));
+  if(perMeal&&cost<perMeal*0.75) out.push('petit prix');
+  if((+r.temps||0)<=20) out.push('rapide');
+  if(!r.base) out.push('de ton carnet');
+  return out.slice(0,2).join(' · ');
+}
+
+function finish(chosen,ctx,costFor,usedFresh,stockKeys){
+  const p=ctx.profile, perMeal=+p.budget?+p.budget/Math.max(1,(p.midis||[]).length+(p.soirs||[]).length):0;
+  const repas=chosen.sort((a,b)=>a.slot.id.localeCompare(b.slot.id)).map(({slot,r})=>({
+    creneau:slot.id,id:r.base?'':r.id,titre:r.titre,temps:+r.temps||'',portions:+r.portions||4,
+    cout:+(((+r.cout||0)*storeFactor(p.magasin))).toFixed(2),pourquoi:reasons(r,costFor(r),perMeal),
+    tags:(r.tags||[]).filter(t=>!['lactose','gluten','oeuf','lactose-free','sans-cuisson'].includes(t)).slice(0,4),
+    ing:r.ing,etapes:r.etapes||[],frigo:r._a.used.map(u=>u.n)
+  }));
+  const total=chosen.reduce((a,c)=>a+costFor(c.r),0);
+  const nFr=repas.filter(x=>x.frigo.length).length, veg=chosen.filter(c=>c.r._p==='veg').length;
+  const mo=MOIS[(ctx.month||1)-1];
+  let resume=`${repas.length} repas de saison pour ${mo}`;
+  if(veg) resume+=`, dont ${veg} végétarien${veg>1?'s':''}`;
+  if(nFr) resume+=`, ${nFr} utilisent ton frigo`;
+  resume+='.';
+  const astuces=[];
+  Object.entries(usedFresh).filter(([,t])=>t.length>1).slice(0,2).forEach(([pr,t])=>astuces.push(`Achète ${pr} une seule fois : il sert dans ${[...new Set(t)].slice(0,3).join(' et ')}.`));
+  const batch=chosen.find(c=>c.r.tags.includes('batch'));
+  if(batch) astuces.push(`${batch.r.titre} se prépare facilement en double : congèle le reste pour un soir pressé.`);
+  const vite=stockKeys.filter(s=>s.vite&&!chosen.some(c=>c.r._a.used.includes(s)));
+  if(vite.length) astuces.push(`À finir vite et pas encore utilisé : ${vite.map(s=>s.n).join(', ')}. Ajoute-le en accompagnement ou demande une idée dans l'onglet Frigo.`);
+  return {resume,astuces:astuces.slice(0,3),repas,total:+total.toFixed(2),source:'moteur'};
+}
+
+// Idées de recettes à partir du frigo (sans IA) : les recettes qui utilisent le plus de produits.
+export function fridgeIdeas(ctx,envies){
+  const stockKeys=(ctx.stock||[]).map(s=>({n:s.n,k:norm(s.n),vite:!!s.vite}));
+  const want=(envies||[]).map(e=>SYN[norm(e)]||norm(e));
+  return pool(ctx.recipes).filter(r=>regimeOk(r,ctx.profile)).map(r=>{
+    const a=analyse(r,ctx.month,stockKeys), h=hay(r);
+    let s=a.used.reduce((x,u)=>x+(u.vite?3:2),0)+a.inS.length*0.5-a.outS.length+Math.random()*0.5;
+    want.forEach(w=>{ if(h.includes(w)||(w==='sans four'&&!r.tags.includes('four'))) s+=1.5 });
+    return {r,s,a};
+  }).filter(x=>x.a.used.length).sort((a,b)=>b.s-a.s).slice(0,3).map(({r,a})=>({
+    titre:r.titre,temps:+r.temps||'',portions:+r.portions||4,tags:(r.tags||[]).slice(0,3),ing:r.ing,etapes:r.etapes||[],cout:+r.cout||0,
+    pourquoi:'utilise '+a.used.map(u=>u.n).join(', '),id:r.base?'':r.id
+  }));
+}
