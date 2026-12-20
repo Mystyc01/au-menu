@@ -133,3 +133,92 @@ R('Choux de Bruxelles rôtis et saucisses',40,2,'porc four',['600 g de choux de 
 R('Salade de betterave, mâche et chèvre',15,1.7,'veg salade lactose rapide leger sans-cuisson',['4 betteraves cuites','200 g de mâche','1 bûche de chèvre','50 g de noix','vinaigrette'],['Couper betteraves et chèvre.','Mélanger avec la mâche et les noix.','Assaisonner.']),
 R('Panais et carottes rôtis au miel, lentilles',45,1.3,'veg four economique',['4 panais','4 carottes','2 c. à s. de miel','250 g de lentilles vertes','1 yaourt grec'],['Rôtir panais et carottes au miel 35 min à 200 °C.','Cuire les lentilles 20 min.','Servir avec le yaourt.'])
 ];
+
+
+// ---------- Questionnaire : magasins et produits ----------
+// Gamme : d = discount, s = supermarché, h = hypermarché, f = primeur (Grand Frais), b = bio, m = marché.
+// Disponibilité des produits : b = partout, l = la plupart des supermarchés, x = rayon exotique.
+export const GAMMES = {
+  d:{nom:'Discount',dispo:['b'],e:'🏷️'}, s:{nom:'Supermarché',dispo:['b','l'],e:'🛒'}, h:{nom:'Hypermarché',dispo:['b','l','x'],e:'🛒'},
+  f:{nom:'Primeur',dispo:['b','l','x'],e:'🥬'}, b:{nom:'Bio',dispo:['b','l'],e:'🌿'}, m:{nom:'Marché',dispo:['b','l'],e:'🧺'}
+};
+export const MAG_LISTE = [
+  {n:'Lidl',g:'d'},{n:'Aldi',g:'d'},{n:'Netto',g:'d'},{n:'Leader Price',g:'d'},
+  {n:'Leclerc',g:'h'},{n:'Carrefour',g:'h'},{n:'Auchan',g:'h'},
+  {n:'Carrefour Market',g:'s'},{n:'Intermarché',g:'s'},{n:'Super U',g:'s'},{n:'Casino',g:'s'},{n:'Monoprix',g:'s'},{n:'Franprix',g:'s'},
+  {n:'Grand Frais',g:'f'},{n:'Biocoop',g:'b'},{n:'Naturalia',g:'b'},{n:'Marché',g:'m'}
+];
+const TOUTE=[1,2,3,4,5,6,7,8,9,10,11,12];
+// id, nom, emoji (ou '' : pastille de couleur), type (l = légume, f = fruit), dispo, mois de saison, mots reconnus dans les recettes, couleur
+const P=(id,n,e,t,d,s,k,c)=>({id,n,e,t,d,s:s||TOUTE,k,c});
+export const PRODUITS = [
+  P('carotte','Carotte','🥕','l','b',0,['carotte']),
+  P('pdt','Pomme de terre','🥔','l','b',0,['pomme de terre','patate']),
+  P('tomate','Tomate','🍅','l','b',[6,7,8,9],['tomate']),
+  P('courgette','Courgette','🥒','l','b',[6,7,8,9],['courgette']),
+  P('aubergine','Aubergine','🍆','l','b',[6,7,8,9],['aubergine']),
+  P('poivron','Poivron','🫑','l','b',[7,8,9,10],['poivron']),
+  P('oignon','Oignon','🧅','l','b',0,['oignon','echalote']),
+  P('ail','Ail','🧄','l','b',0,['ail']),
+  P('brocoli','Brocoli','🥦','l','b',[6,7,8,9,10,11],['brocoli']),
+  P('choufleur','Chou-fleur','','l','b',[9,10,11,12,1,2,3,4],['chou-fleur','chou fleur'],'#efe7c9'),
+  P('champignon','Champignon','🍄','l','b',0,['champignon','cepe','girolle']),
+  P('epinard','Épinard','','l','b',[3,4,5,9,10,11],['epinard'],'#3f7d3a'),
+  P('salade','Salade','🥬','l','b',[4,5,6,7,8,9,10],['salade','laitue','roquette','batavia','romaine']),
+  P('concombre','Concombre','🥒','l','b',[5,6,7,8,9],['concombre']),
+  P('haricot','Haricot vert','🫛','l','b',[6,7,8,9],['haricot vert']),
+  P('pois','Petits pois','🫛','l','l',[5,6,7],['petit poi']),
+  P('mais','Maïs','🌽','l','b',[7,8,9],['mai']),
+  P('poireau','Poireau','','l','b',[9,10,11,12,1,2,3,4],['poireau'],'#9cc47a'),
+  P('courge','Courge, potiron','🎃','l','b',[9,10,11,12,1,2],['courge','potiron','potimarron','butternut','citrouille']),
+  P('patatedouce','Patate douce','🍠','l','l',0,['patate douce']),
+  P('betterave','Betterave','','l','b',[9,10,11,12,1,2,3],['betterave'],'#8e2350'),
+  P('radis','Radis','','l','b',[4,5,6,7],['radi'],'#d94a6a'),
+  P('chou','Chou','','l','b',[10,11,12,1,2,3],['chou','choucroute'],'#7fa65a'),
+  P('celeri','Céleri','','l','b',[9,10,11,12,1,2,3],['celeri'],'#c9d6a0'),
+  P('endive','Endive','','l','b',[10,11,12,1,2,3,4],['endive'],'#f1ecc0'),
+  P('navet','Navet','','l','b',[10,11,12,1,2,3],['navet'],'#c9a3d6'),
+  P('panais','Panais','','l','l',[10,11,12,1,2,3],['panai'],'#e8dcb5'),
+  P('asperge','Asperge','','l','l',[4,5,6],['asperge'],'#7ea84f'),
+  P('artichaut','Artichaut','','l','l',[5,6,7,8,9],['artichaut'],'#6f8f5a'),
+  P('fenouil','Fenouil','','l','l',[6,7,8,9,10,11],['fenouil'],'#cfe3a8'),
+  P('avocat','Avocat','🥑','l','b',0,['avocat']),
+  P('lentille','Lentilles','🫘','l','b',0,['lentille']),
+  P('poischiche','Pois chiches','🫘','l','b',0,['pois chiche']),
+  P('haricotrouge','Haricots rouges','🫘','l','b',0,['haricot rouge']),
+  P('piment','Piment','🌶️','l','l',[7,8,9,10],['piment']),
+  P('gingembre','Gingembre','🫚','l','l',0,['gingembre']),
+  P('topinambour','Topinambour','','l','l',[10,11,12,1,2,3],['topinambour'],'#b48a5f'),
+  P('pakchoi','Pak choï','🥬','l','x',0,['pak choi','bok choy']),
+  P('gombo','Gombo','','l','x',0,['gombo'],'#5f8f3a'),
+  P('patisson','Pâtisson','','l','x',[7,8,9,10],['patisson'],'#f0e3a0'),
+  // fruits
+  P('pomme','Pomme','🍎','f','b',[9,10,11,12,1,2,3,4],['pomme']),
+  P('poire','Poire','🍐','f','b',[9,10,11,12,1,2],['poire']),
+  P('banane','Banane','🍌','f','b',0,['banane']),
+  P('orange','Orange','🍊','f','b',[12,1,2,3],['orange']),
+  P('clementine','Clémentine','🍊','f','b',[11,12,1,2],['clementine','mandarine']),
+  P('citron','Citron','🍋','f','b',0,['citron']),
+  P('pamplemousse','Pamplemousse','','f','b',[12,1,2,3,4],['pamplemousse'],'#f2a07b'),
+  P('kiwi','Kiwi','🥝','f','b',[11,12,1,2,3,4],['kiwi']),
+  P('fraise','Fraise','🍓','f','b',[5,6,7],['fraise']),
+  P('framboise','Framboise','','f','l',[6,7,8,9],['framboise'],'#d6335c'),
+  P('myrtille','Myrtille','🫐','f','l',[7,8,9],['myrtille']),
+  P('cerise','Cerise','🍒','f','b',[6,7],['cerise']),
+  P('abricot','Abricot','','f','b',[6,7,8],['abricot'],'#f5a742'),
+  P('peche','Pêche, nectarine','🍑','f','b',[7,8,9],['peche','nectarine']),
+  P('prune','Prune','','f','l',[7,8,9],['prune','mirabelle','quetsche'],'#7b3f8c'),
+  P('raisin','Raisin','🍇','f','b',[9,10],['raisin']),
+  P('melon','Melon','🍈','f','b',[6,7,8,9],['melon']),
+  P('pasteque','Pastèque','🍉','f','b',[7,8],['pasteque']),
+  P('ananas','Ananas','🍍','f','b',0,['ananas']),
+  P('mangue','Mangue','🥭','f','l',0,['mangue']),
+  P('figue','Figue','','f','l',[8,9,10],['figue'],'#6e3a5e'),
+  P('rhubarbe','Rhubarbe','','f','l',[4,5,6],['rhubarbe'],'#c94a5a'),
+  P('chataigne','Châtaigne','🌰','f','l',[10,11,12],['chataigne','marron']),
+  P('coco','Noix de coco','🥥','f','l',0,['coco']),
+  P('grenade','Grenade','','f','l',[10,11,12,1],['grenade'],'#b3243b'),
+  P('kaki','Kaki','','f','x',[10,11,12],['kaki'],'#f07f2a'),
+  P('litchi','Litchi','','f','x',[12,1],['litchi'],'#e88b9a'),
+  P('passion','Fruit de la passion','','f','x',0,['fruit de la passion','maracuja'],'#6b3a6e')
+];

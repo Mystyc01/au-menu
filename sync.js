@@ -4,12 +4,13 @@ import { CONFIG } from './config.js';
 
 export const COLS = ['recipes','plan','shop','prefs','stock'];
 const KEY = 'aumenu-data-v2', CFGKEY = 'aumenu-cfg';
-const SB_URL = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js';
+const here = () => location.origin + location.pathname;
+const SB_URL ='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js';
 
 export function createStore(onChange){
   let db = load();
   let sb = null, user = null, channel = null, pushT = 0, busy = false;
-  const st = { status: 'local', at: db.lastSync || 0, error: '', email: '' };
+  const st = { status: 'local', at: db.lastSync || 0, error: '', email: '', recovery: false };
 
   function load(){
     try{ const o = JSON.parse(localStorage.getItem(KEY) || 'null'); if(o && o.cols) return o }catch{}
@@ -40,7 +41,7 @@ export function createStore(onChange){
     try{
       await loadLib();
       sb = window.supabase.createClient(c.url, c.key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
-      sb.auth.onAuthStateChange((ev, session)=>{ setUser(session?.user || null) });
+      sb.auth.onAuthStateChange((ev, session)=>{ if(ev === 'PASSWORD_RECOVERY'){ st.recovery = true; emit() } setUser(session?.user || null) });
       const { data } = await sb.auth.getSession();
       await setUser(data.session?.user || null);
     }catch(e){ st.status='erreur'; st.error=e.message||String(e); emit() }
@@ -50,6 +51,9 @@ export function createStore(onChange){
     user = u; st.email = u?.email || '';
     if(channel){ sb.removeChannel(channel); channel = null }
     if(!u){ st.status = 'deconnecte'; emit(); return }
+    if(db.owner && db.owner !== u.id){ // un autre compte se connecte sur cet appareil : on repart de zéro
+      db.cols = Object.fromEntries(COLS.map(c=>[c,{}])); db.pending = []; db.lastPull = null;
+    }
     if(db.owner !== u.id){ // premier passage de ce compte sur cet appareil : tout envoyer, tout relire
       db.owner = u.id; db.lastPull = null;
       db.pending = [...new Set([...db.pending, ...COLS.flatMap(c=>Object.keys(db.cols[c]||{}).map(id=>c+'/'+id))])];
@@ -115,9 +119,18 @@ export function createStore(onChange){
     syncNow,
     async saveCfg(url,key){ localStorage.setItem(CFGKEY, JSON.stringify({ url: url.trim().replace(/\/$/,''), key: key.trim() })); location.reload() },
     clearCfg(){ localStorage.removeItem(CFGKEY); location.reload() },
-    async sendCode(email){ const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } }); if(error) throw error },
-    async verify(email, token){ const { error } = await sb.auth.verifyOtp({ email, token, type: 'email' }); if(error) throw error },
-    async logout(){ await sb.auth.signOut(); st.status='deconnecte'; emit() },
+    ready: () => !!sb,
+    hadUser: () => !!db.owner,
+    async signIn(email, password){ const { error } = await sb.auth.signInWithPassword({ email, password }); if(error) throw error },
+    // renvoie true si le compte est actif tout de suite, false s'il faut confirmer l'adresse par e-mail
+    async signUp(email, password){ const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: here() } }); if(error) throw error;
+      if(data.user && Array.isArray(data.user.identities) && !data.user.identities.length) throw new Error('User already registered');
+      return !!data.session },
+    async resetPassword(email){ const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: here() }); if(error) throw error },
+    async sendLink(email){ const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: here(), shouldCreateUser: false } }); if(error) throw error },
+    async setPassword(password){ const { error } = await sb.auth.updateUser({ password }); if(error) throw error; st.recovery = false; emit() },
+    endRecovery(){ st.recovery = false; emit() },
+    async logout(){ await sb.auth.signOut(); st.status='deconnecte'; st.email=''; emit() },
     exportAll(){ return Object.fromEntries(COLS.map(c=>[c,view(c)])) }
   };
 }

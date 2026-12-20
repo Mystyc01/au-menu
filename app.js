@@ -1,7 +1,7 @@
 // Au menu — application autonome (PWA). Interface, actions et branchements.
 import { createStore, COLS } from './sync.js';
-import { planWeek, swapOne, fridgeIdeas, storeFactor } from './engine.js';
-import { RECETTES } from './data.js';
+import { planWeek, swapOne, fridgeIdeas, storeFactor, pourToi, fruitsDuMoment, produitsDispo, magasinInfo, EXCLUS, PROD } from './engine.js';
+import { RECETTES, MAG_LISTE, GAMMES } from './data.js';
 import { MODELES, aiCfg, setAiCfg, aiReady, askJSON, aiError, SCHEMA_SEMAINE, SCHEMA_REPAS, SCHEMA_RECETTES, SCHEMA_RECETTE } from './ai.js';
 
 const $=s=>document.querySelector(s);
@@ -14,9 +14,11 @@ const MOISL=['janvier','février','mars','avril','mai','juin','juillet','août',
 const ENVIES=['Rapide','Végétarien','Léger','Économique','Gourmand','Sans four'];
 const REGIMES=['Végétarien','Flexitarien','Pescetarien','Sans porc','Halal','Sans gluten','Sans lactose'];
 const NIVEAUX=['Débutant','À l\'aise','Passionné'];
-const DEF={magasin:'',budget:'',midis:[5,6],soirs:[0,1,2,3,4,5,6],temps:30,regimes:[],aime:'',eviter:'',niveau:'À l\'aise',restes:false};
+const DEF={prenom:'',magasin:'',budget:'',midis:[5,6],soirs:[0,1,2,3,4,5,6],temps:30,regimes:[],aime:'',eviter:'',niveau:'À l\'aise',restes:false,
+  legumes:[],fruits:[],exclus:[],styles:[],onboarded:0};
 const S={recipes:{},plan:{},shop:{},prefs:{},stock:{},tab:'semaine',wk:0,q:'',pq:'',envies:[],ideas:null,ideaErr:'',busy:false,
-  gen:null,genErr:'',one:null,slot:null,view:null,cook:null,timer:null,otp:null,authErr:'',install:null};
+  gen:null,genErr:'',one:null,slot:null,view:null,cook:null,timer:null,install:null,
+  auth:{m:'login',err:'',msg:'',busy:false,email:''},ob:null,fy:null};
 let undoItem=null,toastT=0,wake=null,audio=null,profT=0,ctl=null;
 const store=createStore(()=>render());
 const refresh=()=>COLS.forEach(c=>S[c]=store.get(c));
@@ -61,6 +63,7 @@ const inStock=n=>{const k=nkey(n);return Object.values(S.stock).some(s=>{const s
 /* ---------- utilitaires ---------- */
 const pers=()=>S.prefs.main?.pers||2;
 const prof=()=>({...DEF,...(S.prefs.profil||{})});
+const names=ids=>(ids||[]).map(id=>PROD[id]?.n).filter(Boolean).join(', ');
 const recs=()=>Object.entries(S.recipes).map(([id,r])=>({id,...r})).sort((a,b)=>String(a.titre).localeCompare(String(b.titre),'fr'));
 const stockL=()=>Object.entries(S.stock).map(([id,v])=>({id,...v})).sort((a,b)=>(!!b.vite-!!a.vite)||String(a.n).localeCompare(String(b.n),'fr'));
 const label=v=>!v?null:v.r?(S.recipes[v.r]?.titre||'Recette supprimée'):v.t;
@@ -99,7 +102,8 @@ function context(slots){
 Période : semaine du ${fdate(monday(S.wk))}, en ${mo}. Privilégie les fruits, légumes et produits de saison en France en ${mo}.
 Magasin habituel : ${p.magasin||'supermarché classique'}. Choisis des produits disponibles dans ce magasin et estime les prix à son niveau.
 ${bud?`Budget pour ces repas : environ ${bud} € au total (budget hebdomadaire de ${p.budget} €). Reste dessous.`:'Pas de budget précis : reste raisonnable.'}
-Régime : ${p.regimes.join(', ')||'aucun'}. J'aime : ${p.aime||'non précisé'}. À éviter / allergies : ${p.eviter||'rien'}.
+Régime : ${p.regimes.join(', ')||'aucun'}. J'aime : ${[...p.styles,p.aime].filter(Boolean).join(', ')||'non précisé'}. À éviter / allergies : ${[...p.exclus.map(id=>EXCLUS[id]?.n),p.eviter].filter(Boolean).join(', ')||'rien'}.
+Légumes que j'aime (à privilégier) : ${names(p.legumes)||'non précisé'}. Fruits que j'aime : ${names(p.fruits)||'non précisé'}.
 Temps de préparation : ${p.temps<90?'maximum '+p.temps+' min en semaine, plus long possible le week-end':'pas de limite'}.${p.restes?'\nCuisiner en plus certains soirs pour emporter les restes le lendemain midi est bienvenu.':''}
 Frigo et placard (à utiliser en priorité, surtout « à finir vite ») : ${st.join(' ; ')||'rien de noté'}.
 Déjà mangé ces 2 dernières semaines (ne pas répéter) : ${recentTitles().join(' ; ')||'rien'}.
@@ -201,11 +205,21 @@ function listHtml(){
   return l.length?l.map(recCard).join(''):`<p class="meta">Aucune recette ne correspond à « ${esc(S.q)} ».</p>`;
 }
 const bowl=`<svg viewBox="0 0 160 110" aria-hidden="true"><ellipse cx="80" cy="100" rx="60" ry="7" fill="currentColor" opacity=".08"/><path d="M18 50h124c0 30-28 48-62 48S18 80 18 50z" fill="var(--tom)"/><path d="M80 98c-30 0-55-15-61-38 12 20 36 30 61 30s49-10 61-30c-6 23-31 38-61 38z" fill="var(--tomd)"/><ellipse cx="80" cy="50" rx="62" ry="11" fill="var(--saf)"/><circle cx="60" cy="48" r="8" fill="#fff" opacity=".85"/><path d="M84 44c6-8 15-9 20-4-7 1-13 3-20 4z" fill="var(--bas)"/></svg>`;
+const fy=()=>S.fy||(S.fy=pourToi({recipes:recs(),profile:prof(),month:new Date().getMonth()+1},4));
+function fyHtml(){
+  const l=fy();if(!l.length)return '';
+  return `<div class="sec">Idées pour toi</div><p class="meta" style="margin-top:0">Choisies parmi ${RECETTES.length} recettes selon les légumes que tu aimes, la saison et ton magasin.</p>
+  ${l.map((x,i)=>`<div class="sug"><h3>${esc(x.titre)}</h3><div class="meta">${x.temps?esc(x.temps)+' min · ':''}${esc(x.portions)} portions${x.pourquoi?' · '+esc(x.pourquoi):''}</div>
+    <details><summary>Ingrédients et étapes</summary><ul class="ing">${x.ing.map(l=>`<li>${esc(l)}</li>`).join('')}</ul><ol class="st">${x.etapes.map(l=>`<li>${esc(l)}</li>`).join('')}</ol></details>
+    <p style="margin:10px 0 0"><button class="btn sm${x.added?' ghost':''}" data-act="fytake" data-v="${i}" ${x.added?'disabled':''}>${x.added?'Dans ton carnet':'Ajouter à mes recettes'}</button></p></div>`).join('')}
+  <p><button class="btn sm ghost" data-act="fymore">Autres idées</button></p>`;
+}
 function vRecettes(){
   if(!recs().length)return `<div class="empty">${bowl}<h3>Ton carnet est vide</h3><p>Les recettes de tes menus validés s'ajoutent ici automatiquement. Tu peux aussi ajouter ou importer tes plats.</p>
-    <div class="acts"><button class="btn" data-act="new">Créer une recette</button><button class="btn alt" data-act="import">Importer une recette</button></div></div>`;
+    <div class="acts"><button class="btn" data-act="new">Créer une recette</button><button class="btn alt" data-act="import">Importer une recette</button></div></div>${fyHtml()}`;
   return `<div class="bar"><h2>Recettes</h2><button class="btn sm alt" data-act="import">Importer</button><button class="btn sm" data-act="new">+ Nouvelle</button></div>
   <input class="f" id="q" type="search" placeholder="Chercher un plat, un ingrédient…" value="${esc(S.q)}" aria-label="Chercher une recette" style="margin-bottom:14px">
+  ${S.q?'':fyHtml()}${S.q?'':'<div class="sec">Mon carnet</div>'}
   <div id="rlist">${listHtml()}</div>
   <p class="hint">${RECETTES.length} recettes de base sont aussi utilisées par le moteur de menus ; celles que tu valides rejoignent ton carnet.</p>`;
 }
@@ -222,6 +236,12 @@ function shopping(){
   return{list,cost};
 }
 const chkId=()=>'chk-'+key(monday(S.wk));
+const shopHas=n=>Object.entries(S.shop).find(([,s])=>!s.done&&nkey(s.n)===nkey(n));
+function fruitsHtml(p){
+  const l=fruitsDuMoment(p,monday(S.wk).getMonth()+1);if(!l.length)return '';
+  return `<div class="sec">Fruits de saison que tu aimes</div><div class="chips">${l.map(x=>`<button class="chip" data-act="addfruit" data-v="${esc(x.n)}" aria-pressed="${!!shopHas(x.n)}">${x.e?x.e+' ':''}${esc(x.n)}</button>`).join('')}</div>
+  <p class="hint">Touche un fruit pour l'ajouter à ta liste (ou l'en retirer).</p>`;
+}
 const itemRow=(x,ck)=>`<button class="it${ck.has(x.id)?' done':''}${x.home?' home':''}" data-act="chk" data-v="${esc(x.id)}" aria-pressed="${ck.has(x.id)}"><span class="box"></span><span><span class="nm">${x.q!=null?`<span class="q">${esc(fqShop(x.q,x.u))}</span> `:''}${esc(x.n)}</span><small>${esc([...x.from].join(', '))}</small></span></button>`;
 function vCourses(){
   const days=week(S.wk),{list,cost}=shopping(),ck=new Set(S.prefs[chkId()]?.k||[]),p=prof();
@@ -238,6 +258,7 @@ function vCourses(){
   ${list.length?ord(buy).map(x=>itemRow(x,ck)).join('')
    :`<div class="note">Aucune recette planifiée cette semaine. Fais-toi proposer des menus dans l'onglet Semaine : la liste se remplira toute seule.</div>`}
   ${home.length?`<div class="sec">Déjà au frigo ?</div><p class="meta" style="margin-top:0">Ces produits sont notés dans ton frigo. Coche-les si tu dois quand même en racheter.</p>${ord(home).map(x=>itemRow(x,ck)).join('')}`:''}
+  ${fruitsHtml(p)}
   <div class="sec">À ajouter moi-même</div>
   <form class="row" id="shop-f"><input class="f" id="shop-in" placeholder="Lessive, café, fruits…" aria-label="Article à ajouter" autocomplete="off"><button class="btn">Ajouter</button></form>
   ${man.map(x=>`<button class="it${x.done?' done':''}" data-act="item" data-v="${esc(x.id)}" aria-pressed="${!!x.done}"><span class="box"></span><span class="nm">${esc(x.n)}</span></button>`).join('')}
@@ -245,30 +266,37 @@ function vCourses(){
 }
 
 /* ---------- profil ---------- */
+const MAIN_REG=['Flexitarien','Pescetarien','Végétarien','Vegan'];
+const RESTR=['Sans porc','Halal','Sans gluten','Sans lactose'];
+const STYLES=['Italien','Asiatique','Indien','Mexicain','Oriental','Français','Gratins','Soupes','Salades','Plats mijotés','Rapide','Léger','Gourmand','Économique'];
+const light=c=>{const n=parseInt(String(c).slice(1),16);return((n>>16)*299+((n>>8)&255)*587+(n&255)*114)/1000>170};
+const prodIcon=x=>x.e?`<span class="pi">${x.e}</span>`:`<span class="pi dot${light(x.c||'#99bb88')?' lt':''}" style="--c:${x.c||'#99bb88'}">${esc(x.n.slice(0,2))}</span>`;
+const daysTxt=a=>a.length===7?'tous les jours':a.length?a.map(i=>JOURS[i]).join(', '):'aucun';
+function profileRows(p){
+  const reg=p.regimes.filter(r=>MAIN_REG.includes(r))[0]||'Je mange de tout',res=p.regimes.filter(r=>RESTR.includes(r));
+  const ico=ids=>ids.length?`<span class="mini">${ids.slice(0,9).map(id=>PROD[id]).filter(Boolean).map(prodIcon).join('')}${ids.length>9?`<span class="meta">+${ids.length-9}</span>`:''}</span>`:'<span class="meta">rien de choisi</span>';
+  const row=(step,lab,val)=>`<button class="pf" data-act="obedit" data-v="${step}"><span><small>${lab}</small>${val}</span><span class="chev">›</span></button>`;
+  const mi=magasinInfo(p.magasin);
+  return row('foyer','Foyer',`<b>${pers()} personne${pers()>1?'s':''}${p.prenom?' · '+esc(p.prenom):''}</b>`)
+   +row('regime','Régime',`<b>${esc([reg,...res].join(', '))}</b>`)
+   +row('exclus','Je ne mange pas',`<b>${esc([...p.exclus.map(id=>EXCLUS[id]?.n),p.eviter].filter(Boolean).join(', ')||'rien à exclure')}</b>`)
+   +row('magasin','Magasin',`<b>${esc(p.magasin||'non choisi')}</b>${mi?`<span class="meta"> · ${esc(mi.nom)}, prix ≈ ${Math.round(storeFactor(p.magasin)*100)} % d'un supermarché moyen</span>`:''}`)
+   +row('legumes','Légumes que j\'aime',ico(p.legumes))
+   +row('fruits','Fruits que j\'aime',ico(p.fruits))
+   +row('envies','Envies et cuisines',`<b>${esc(p.styles.join(', ')||'pas de préférence')}</b>`)
+   +row('temps','Temps et niveau',`<b>${p.temps>=90?'Pas de limite':p.temps+' min max'} en semaine · ${esc(p.niveau)}</b>`)
+   +row('budget','Budget',`<b>${+p.budget?eur(+p.budget)+' par semaine':'pas de budget fixé'}</b>`)
+   +row('repas','Repas à prévoir',`<b>Midis : ${daysTxt(p.midis)} · Soirs : ${daysTxt(p.soirs)}</b>`);
+}
 function vProfil(){
-  const p=prof(),days=f=>JOURS.map((j,i)=>`<button class="chip d" data-act="pday" data-v="${f}|${i}" aria-pressed="${p[f].includes(i)}" aria-label="${f==='midis'?'Midi':'Soir'} ${JL[i]}">${j[0]}</button>`).join('');
-  return `<div class="bar"><h2>Mes préférences</h2></div>
-  <p class="meta" style="margin-top:-6px">Le moteur de menus s'en sert chaque semaine. Tout est enregistré automatiquement.</p>
-  <div class="grid2"><div><label class="l" for="p-mag">Mon magasin</label><input class="f" id="p-mag" list="mags" value="${esc(p.magasin)}" placeholder="Lidl, Leclerc…" autocomplete="off"></div>
-  <div><label class="l" for="p-budget">Budget repas / semaine</label><input class="f" id="p-budget" type="number" inputmode="decimal" min="0" value="${esc(p.budget)}" placeholder="€"></div></div>
-  ${p.magasin?`<p class="hint">Niveau de prix estimé chez ${esc(p.magasin)} : ${Math.round(storeFactor(p.magasin)*100)} % d'un supermarché moyen.</p>`:''}
-  <label class="l">Nombre de personnes</label>
-  <span class="step"><button data-act="pers" data-v="-1" aria-label="Une personne de moins">−</button><b>${pers()} pers.</b><button data-act="pers" data-v="1" aria-label="Une personne de plus">+</button></span>
-  <label class="l">Repas à prévoir : midis</label><div class="chips">${days('midis')}</div>
-  <label class="l">Repas à prévoir : soirs</label><div class="chips">${days('soirs')}</div>
-  <label class="l">Temps de cuisine max en semaine</label>
-  <div class="chips">${[15,30,45,60,90].map(t=>`<button class="chip" data-act="ptemps" data-v="${t}" aria-pressed="${p.temps===t}">${t===90?'Pas de limite':t+' min'}</button>`).join('')}</div>
-  <label class="l">Niveau en cuisine</label>
-  <div class="chips">${NIVEAUX.map(t=>`<button class="chip" data-act="pniv" data-v="${esc(t)}" aria-pressed="${p.niveau===t}">${esc(t)}</button>`).join('')}</div>
-  <label class="l">Régime</label>
-  <div class="chips">${REGIMES.map(t=>`<button class="chip" data-act="preg" data-v="${t}" aria-pressed="${p.regimes.includes(t)}">${t}</button>`).join('')}</div>
-  <label class="chk" style="margin-top:12px"><input type="checkbox" id="p-restes" ${p.restes?'checked':''}> Cuisiner en plus le soir pour emporter les restes le midi</label>
-  <label class="l" for="p-aime">Ce que j'aime</label>
-  <textarea class="f" id="p-aime" style="min-height:80px" placeholder="ex. asiatique, gratins, soupes, poisson">${esc(p.aime)}</textarea>
-  <label class="l" for="p-eviter">Ce que je n'aime pas, allergies</label>
-  <textarea class="f" id="p-eviter" style="min-height:80px" placeholder="ex. chou-fleur, champignons, noix">${esc(p.eviter)}</textarea>
-  <p class="hint">Sépare les mots par des virgules : chaque mot de cette liste exclut les recettes qui le contiennent.</p>
-  ${aiCard()}${syncCard()}${installCard()}`;
+  const p=prof(),s=store.status,name=p.prenom||s.email.split('@')[0]||'toi';
+  return `<div class="who"><span class="av">${esc((name[0]||'?').toUpperCase())}</span><div><h2>Bonjour ${esc(name)}</h2><p class="meta">${s.email?esc(s.email):'Données sur cet appareil'}</p></div></div>
+  <div class="sec">Mes goûts</div>
+  <p class="meta" style="margin-top:0">Le moteur de menus et les idées de recettes s'appuient sur tes réponses. Touche une ligne pour la modifier.</p>
+  <div class="pfl">${profileRows(p)}</div>
+  <label class="chk" style="margin-top:8px"><input type="checkbox" id="p-restes" ${p.restes?'checked':''}> Cuisiner en plus le soir pour emporter les restes le midi</label>
+  <p><button class="btn alt wide" data-act="obredo">Refaire tout le questionnaire</button></p>
+  ${syncCard()}${aiCard()}${installCard()}`;
 }
 function aiCard(){
   const c=aiCfg();
@@ -284,28 +312,16 @@ function aiCard(){
   </div>`;
 }
 function syncCard(){
-  const s=store.status,cfg=store.cfg();
-  if(!cfg)return `<div class="sec">Synchronisation PC et téléphone</div><div class="plan sync warn">
-   <h3><i></i>Données sur cet appareil seulement</h3>
-   <p style="margin:6px 0 0">Pour retrouver les mêmes données sur ton PC et ton téléphone, connecte un projet Supabase gratuit (guide dans le fichier LISEZMOI.md), puis colle ici son URL et sa clé « anon public ».</p>
-   <label class="l" for="sb-url">URL du projet Supabase</label><input class="f" id="sb-url" placeholder="https://xxxx.supabase.co" autocomplete="off" spellcheck="false">
-   <label class="l" for="sb-key">Clé anon public</label><input class="f" id="sb-key" placeholder="eyJ…" autocomplete="off" spellcheck="false">
-   <div class="row"><button class="btn" data-act="sbsave">Connecter</button></div>${backupBlock()}</div>`;
-  if(s.status==='deconnecte'||(s.status==='erreur'&&!s.email))return `<div class="sec">Synchronisation PC et téléphone</div><div class="plan sync warn">
-   <h3><i></i>Connecte-toi pour synchroniser</h3>
-   <p style="margin:6px 0 0">Utilise la même adresse e-mail sur ton PC et ton téléphone. Tu reçois un lien de connexion par e-mail, pas de mot de passe : ouvre-le sur l'appareil à connecter (depuis le navigateur du téléphone, puis rouvre l'appli).</p>
-   ${S.otp?`<p class="meta" style="margin:10px 0 0">E-mail envoyé à ${esc(S.otp)} : clique sur le lien qu'il contient.</p><label class="l" for="sb-code">Ou, si l'e-mail contient un code, saisis-le ici</label><form class="row" id="code-f"><input class="f" id="sb-code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456"><button class="btn">Valider</button></form><p><button class="btn sm ghost" data-act="otpback">Changer d'adresse</button></p>`
-     :`<label class="l" for="sb-email">Adresse e-mail</label><form class="row" id="mail-f"><input class="f" id="sb-email" type="email" autocomplete="email" placeholder="toi@exemple.fr"><button class="btn">Recevoir le code</button></form>`}
-   ${S.authErr||s.error?`<div class="note" style="margin-top:10px">${esc(S.authErr||s.error)}</div>`:''}
-   <p><button class="btn sm ghost" data-act="sbclear">Changer de projet Supabase</button></p>${backupBlock()}</div>`;
+  const s=store.status;
+  if(!store.configured()||!s.email)return `<div class="sec">Mon compte</div><div class="plan">${backupBlock()}</div>`;
   const warn=s.status==='erreur'||s.status==='horsligne';
   const nRec=Object.keys(S.recipes).length,nPlan=Object.values(S.plan).reduce((a,v)=>a+(v.midi?1:0)+(v.soir?1:0),0),nSt=Object.keys(S.stock).length,pend=store.pendingCount();
-  return `<div class="sec">Synchronisation PC et téléphone</div><div class="plan sync${warn?' warn':''}">
+  return `<div class="sec">Mon compte</div><div class="plan sync${warn?' warn':''}">
    <h3><i></i>${({ok:'Synchronisé',sync:'Synchronisation…',erreur:'Synchronisation à vérifier',horsligne:'Hors connexion'})[s.status]||'Connecté'}</h3>
-   <p style="margin:6px 0 0">Connecté avec ${esc(s.email)}. Ouvre l'appli sur ton autre appareil avec la même adresse : chaque modification y apparaît en quelques secondes.</p>
+   <p style="margin:6px 0 0">Connecté avec ${esc(s.email)}. Connecte-toi avec le même compte sur ton autre appareil : chaque modification y apparaît en quelques secondes.</p>
    <p class="meta" style="margin:8px 0 0">Dernière synchro : ${ago(s.at)} · ${nRec} recette${nRec>1?'s':''} · ${nPlan} repas planifié${nPlan>1?'s':''} · ${nSt} produit${nSt>1?'s':''} au frigo${pend?' · '+pend+' modification'+(pend>1?'s':'')+' en attente':''}</p>
    ${s.error&&warn?`<div class="note" style="margin-top:10px">${esc(s.error)}</div>`:''}
-   <div class="row"><button class="btn" data-act="sync">Synchroniser maintenant</button><button class="btn ghost" data-act="logout">Se déconnecter</button></div>${backupBlock()}</div>`;
+   <div class="row"><button class="btn" data-act="sync">Synchroniser maintenant</button><button class="btn alt" data-act="pwsheet">Changer mon mot de passe</button><button class="btn ghost" data-act="logout">Se déconnecter</button></div>${backupBlock()}</div>`;
 }
 const backupBlock=()=>`<details><summary>Sauvegarde manuelle</summary>
   <p class="meta" style="margin:4px 0 8px">Copie toutes tes données sous forme de texte, à garder de côté ou à coller sur un autre appareil.</p>
@@ -326,10 +342,159 @@ function saveProf(patch,now){
   now?go():profT=setTimeout(go,700);
 }
 
+/* ---------- connexion ---------- */
+const LOGO=`<svg viewBox="0 0 120 100" aria-hidden="true"><ellipse cx="60" cy="90" rx="46" ry="6" fill="#000" opacity=".15"/><path d="M14 46h92c0 26-20 42-46 42S14 72 14 46z" fill="#fff"/><path d="M60 88c-22 0-40-12-45-30 8 16 26 24 45 24s37-8 45-24c-5 18-23 30-45 30z" fill="#e9d2c8"/><ellipse cx="60" cy="46" rx="46" ry="9" fill="#f4b63f"/><circle cx="44" cy="44" r="7" fill="#e2553d"/><circle cx="64" cy="47" r="6" fill="#e2553d"/><circle cx="79" cy="43" r="5" fill="#e2553d"/><path d="M52 40c4-6 10-7 14-4-5 1-9 3-14 4z" fill="#2e6a3c"/><path d="M84 47c3-5 8-5 11-2-4 0-7 1-11 2z" fill="#2e6a3c"/></svg>`;
+function authMsg(e){
+  const m=String(e?.message||e||'');
+  if(/invalid login/i.test(m))return 'E-mail ou mot de passe incorrect.';
+  if(/not confirmed/i.test(m))return 'Ton adresse n\'est pas encore confirmée : clique sur le lien reçu par e-mail.';
+  if(/already (been )?registered/i.test(m))return 'Un compte existe déjà avec cette adresse : connecte-toi, ou utilise « Mot de passe oublié ».';
+  if(/rate limit|too many|security purposes/i.test(m))return 'Trop de tentatives ou d\'e-mails envoyés. Réessaie un peu plus tard (jusqu\'à une heure).';
+  if(/password/i.test(m)&&/least|short|weak|characters/i.test(m))return 'Mot de passe trop faible : 8 caractères minimum.';
+  if(/different from the old|same/i.test(m))return 'Choisis un mot de passe différent de l\'ancien.';
+  if(/fetch|network|introuvable/i.test(m))return 'Pas de connexion internet : réessaie quand tu seras connecté.';
+  if(/valid email|invalid.*email/i.test(m))return 'Cette adresse e-mail n\'est pas valide.';
+  return m||'Une erreur est survenue.';
+}
+const pwField=(id,lab,ac)=>`<label class="l" for="${id}">${lab}</label><div class="pw"><input class="f" id="${id}" type="password" autocomplete="${ac}" required minlength="${ac==='new-password'?8:1}"><button type="button" class="pill" data-act="aushow" data-v="${id}">Afficher</button></div>`;
+const mailField=v=>`<label class="l" for="au-email">Adresse e-mail</label><input class="f" id="au-email" type="email" autocomplete="email" required value="${esc(v)}" placeholder="toi@exemple.fr">`;
+function authHtml(){
+  const a=S.auth,b=a.busy?'disabled':'',err=a.err?`<div class="note err" role="alert">${esc(a.err)}</div>`:'';
+  const hero=`<div class="gh">${LOGO}<h1>Au menu</h1><p>Tes repas de la semaine, selon la saison, tes goûts et ton magasin.</p></div>`;
+  let body='';
+  if(a.m==='login')body=`<h2>Connexion</h2>${err}<form id="au-f">${mailField(a.email)}${pwField('au-pw','Mot de passe','current-password')}
+    <button class="btn wide" style="margin-top:18px" ${b}>${a.busy?'<span class="spin"></span> Connexion…':'Se connecter'}</button></form>
+    <p style="text-align:center"><button class="lnk" data-act="aum" data-v="forgot">Mot de passe oublié ?</button></p>
+    <div class="or"><span>Pas encore de compte ?</span></div><button class="btn alt wide" data-act="aum" data-v="signup">Créer un compte</button>`;
+  else if(a.m==='signup')body=`<h2>Créer un compte</h2><p class="meta">Un seul compte pour ton téléphone et ton PC : tes menus, recettes et courses te suivent partout.</p>${err}
+    <form id="su-f">${mailField(a.email)}${pwField('su-pw','Mot de passe (8 caractères minimum)','new-password')}
+    <button class="btn wide" style="margin-top:18px" ${b}>${a.busy?'<span class="spin"></span> Création…':'Créer mon compte'}</button></form>
+    <p style="text-align:center"><button class="lnk" data-act="aum" data-v="login">J'ai déjà un compte</button></p>`;
+  else if(a.m==='forgot')body=`<h2>Mot de passe oublié</h2><p class="meta">Indique ton adresse : tu recevras un lien pour choisir un nouveau mot de passe. Si tu te connectais jusqu'ici avec un simple lien par e-mail, c'est aussi par ici que tu crées ton mot de passe.</p>${err}
+    <form id="fg-f">${mailField(a.email)}<button class="btn wide" style="margin-top:18px" ${b}>${a.busy?'<span class="spin"></span> Envoi…':'Recevoir le lien'}</button></form>
+    <p style="text-align:center"><button class="lnk" data-act="aum" data-v="login">Retour à la connexion</button></p>`;
+  else body=`<h2>Regarde tes e-mails</h2><p>${esc(a.msg)}</p><p class="meta">Pense à vérifier les courriers indésirables. Sur téléphone, le lien s'ouvre dans le navigateur : une fois fait, reviens dans l'appli.</p>
+    <button class="btn wide" data-act="aum" data-v="login">Retour à la connexion</button>`;
+  return `<div class="gs">${hero}<div class="gc">${body}</div></div>`;
+}
+function newPwHtml(){
+  const a=S.auth,err=a.err?`<div class="note err" role="alert">${esc(a.err)}</div>`:'';
+  return `<div class="gs"><div class="gh">${LOGO}<h1>Au menu</h1></div><div class="gc"><h2>Choisis ton mot de passe</h2>
+   <p class="meta">Il te servira à te connecter sur ton téléphone et ton PC${store.status.email?' avec '+esc(store.status.email):''}.</p>${err}
+   <form id="np-f">${pwField('np-pw','Nouveau mot de passe (8 caractères minimum)','new-password')}${pwField('np-pw2','Confirme-le','new-password')}
+   <button class="btn wide" style="margin-top:18px" ${a.busy?'disabled':''}>Enregistrer</button></form>
+   <p style="text-align:center"><button class="lnk" data-act="nplater">Plus tard</button></p></div></div>`;
+}
+async function authRun(fn){
+  S.auth.busy=true;S.auth.err='';render();
+  const slow=new Promise((_,ko)=>setTimeout(()=>ko(new Error('Le serveur ne répond pas. Vérifie ta connexion internet (ou ton VPN), puis réessaie.')),20000));
+  try{if(!store.ready())await store.connect();if(!store.ready())throw new Error(store.status.error||'Pas de connexion internet');await Promise.race([fn(),slow])}
+  catch(e){S.auth.err=authMsg(e)}
+  S.auth.busy=false;render();
+}
+
+/* ---------- questionnaire ---------- */
+const OB=['bienvenue','foyer','regime','exclus','magasin','legumes','fruits','envies','temps','budget','repas','fin'];
+function obInit(step,edit){
+  const p=prof();
+  S.ob={i:Math.max(0,OB.indexOf(step||'bienvenue')),edit:!!edit,d:{...p,pers:pers(),regimes:[...p.regimes],exclus:[...p.exclus],legumes:[...p.legumes],fruits:[...p.fruits],styles:[...p.styles],midis:[...p.midis],soirs:[...p.soirs]}};
+}
+function obCommit(extra){
+  const {pers:n,...d}=S.ob.d;
+  if(n!==pers())store.set('prefs','main',{...(S.prefs.main||{}),pers:n});
+  S.prefs.profil={...prof(),...d,eviter:String(d.eviter||'').trim(),...extra};store.set('prefs','profil',S.prefs.profil);S.fy=null;
+}
+const tog=(a,v)=>a.includes(v)?a.filter(x=>x!==v):[...a,v];
+const choice=(act,v,on,ico,title,sub)=>`<button class="opt" data-act="${act}" data-v="${esc(v)}" aria-pressed="${on}"><span class="oe">${ico}</span><span><b>${title}</b>${sub?`<small>${sub}</small>`:''}</span></button>`;
+function prodGrid(type,d){
+  const mo=new Date().getMonth()+1,list=produitsDispo(type,d.magasin,mo),sel=new Set(d[type==='l'?'legumes':'fruits']);
+  const btn=x=>`<button class="pr" data-act="obprod" data-v="${x.id}" aria-pressed="${sel.has(x.id)}">${prodIcon(x)}<span>${esc(x.n)}</span>${x.saison?'<i class="ss">de saison</i>':''}</button>`;
+  const g=(t,l)=>l.length?`<div class="pgt">${t}</div><div class="pg">${l.map(btn).join('')}</div>`:'';
+  return g('De saison en '+MOISL[mo-1],list.filter(x=>x.saison))+g('Toute l\'année',list.filter(x=>x.s.length===12))+g('Plus tard dans l\'année',list.filter(x=>!x.saison&&x.s.length<12));
+}
+function obBody(step,d){
+  const mag=d.magasin||'ton magasin';
+  switch(step){
+  case 'bienvenue':return `<div class="obh"><span class="obe">👋</span><h2>Bienvenue !</h2><p>Quelques questions rapides (2 minutes) pour que l'appli te propose des plats qui te ressemblent, avec les produits de ton magasin. Tu pourras tout changer plus tard dans Profil.</p></div>
+    <label class="l" for="ob-prenom">Comment tu t'appelles ?</label><input class="f" id="ob-prenom" value="${esc(d.prenom)}" autocomplete="given-name" placeholder="Ton prénom (facultatif)">`;
+  case 'foyer':return `<div class="obh"><span class="obe">🍽️</span><h2>Vous êtes combien à table ?</h2><p>Les quantités des recettes et de la liste de courses s'adaptent.</p></div>
+    <div class="bigs">${[1,2,3,4,5,6].map(n=>`<button class="big" data-act="obpers" data-v="${n}" aria-pressed="${d.pers===n}"><b>${n}${n===6?'+':''}</b><small>${n===1?'personne':'personnes'}</small></button>`).join('')}</div>`;
+  case 'regime':{const cur=d.regimes.find(r=>MAIN_REG.includes(r))||'';
+    return `<div class="obh"><span class="obe">🥗</span><h2>Comment manges-tu ?</h2></div>
+    <div class="opts">${choice('obreg','',cur==='','🍖','Je mange de tout','Viande, poisson, légumes')}${choice('obreg','Flexitarien',cur==='Flexitarien','🥦','Flexitarien','Un peu de viande, surtout végétal')}${choice('obreg','Pescetarien',cur==='Pescetarien','🐟','Pescetarien','Poisson oui, viande non')}${choice('obreg','Végétarien',cur==='Végétarien','🥕','Végétarien','Ni viande ni poisson')}${choice('obreg','Vegan',cur==='Vegan','🌱','Vegan','Aucun produit animal')}</div>
+    <label class="l">D'autres contraintes ?</label><div class="chips">${RESTR.map(r=>`<button class="chip" data-act="obres" data-v="${r}" aria-pressed="${d.regimes.includes(r)}">${r}</button>`).join('')}</div>`}
+  case 'exclus':return `<div class="obh"><span class="obe">🚫</span><h2>Il y a des choses que tu ne manges pas ?</h2><p>Allergies ou simplement pas ton truc : ces plats ne te seront jamais proposés.</p></div>
+    <div class="chips">${Object.entries(EXCLUS).map(([id,x])=>`<button class="chip no" data-act="obex" data-v="${id}" aria-pressed="${d.exclus.includes(id)}">${esc(x.n)}</button>`).join('')}</div>
+    <label class="l" for="ob-eviter">Autre chose ?</label><input class="f" id="ob-eviter" value="${esc(d.eviter)}" placeholder="ex. chou-fleur, céleri (séparés par des virgules)" autocomplete="off">`;
+  case 'magasin':{const known=MAG_LISTE.some(m=>m.n===d.magasin);
+    return `<div class="obh"><span class="obe">🛒</span><h2>Où fais-tu tes courses ?</h2><p>Les fruits et légumes proposés et les prix estimés dépendent du magasin.</p></div>
+    <div class="mgs">${MAG_LISTE.map(m=>`<button class="mg" data-act="obmag" data-v="${esc(m.n)}" aria-pressed="${d.magasin===m.n}"><span class="oe">${GAMMES[m.g].e}</span><b>${esc(m.n)}</b><small>${GAMMES[m.g].nom}</small></button>`).join('')}</div>
+    <label class="l" for="ob-mag">Un autre magasin ?</label><input class="f" id="ob-mag" value="${known?'':esc(d.magasin)}" placeholder="Nom du magasin" autocomplete="off">`}
+  case 'legumes':case 'fruits':{const t=step==='legumes'?'l':'f',n=d[step].length;
+    return `<div class="obh"><span class="obe">${t==='l'?'🥕':'🍓'}</span><h2>Quels ${t==='l'?'légumes':'fruits'} aimes-tu ?</h2><p>Touche ceux que tu aimes. Ce sont ${t==='l'?'les légumes':'les fruits'} que l'on trouve ${d.magasin?'chez '+esc(mag):'en magasin'}.</p></div>
+    ${prodGrid(t,d)}<p class="hint">${n?n+' choisi'+(n>1?'s':''):'Aucun choisi pour l\'instant'}${n?` · <button class="lnk" data-act="obclear" data-v="${step}">Tout désélectionner</button>`:''}</p>`}
+  case 'envies':return `<div class="obh"><span class="obe">😋</span><h2>Qu'est-ce qui te fait envie ?</h2><p>Choisis autant de styles que tu veux : ils seront plus souvent au menu.</p></div>
+    <div class="chips">${STYLES.map(s=>`<button class="chip" data-act="obstyle" data-v="${s}" aria-pressed="${d.styles.includes(s)}">${s}</button>`).join('')}</div>`;
+  case 'temps':return `<div class="obh"><span class="obe">⏱️</span><h2>Combien de temps pour cuisiner en semaine ?</h2><p>Le week-end, les recettes peuvent être plus longues.</p></div>
+    <div class="chips">${[15,30,45,60,90].map(t=>`<button class="chip" data-act="obtemps" data-v="${t}" aria-pressed="${+d.temps===t}">${t===90?'Pas de limite':t+' min max'}</button>`).join('')}</div>
+    <label class="l">Et en cuisine, tu es plutôt…</label>
+    <div class="opts">${choice('obniv','Débutant',d.niveau==='Débutant','🥚','Débutant','Des recettes simples, peu d\'étapes')}${choice('obniv','À l\'aise',d.niveau==='À l\'aise','🍳','À l\'aise','Je suis une recette sans problème')}${choice('obniv','Passionné',d.niveau==='Passionné','👩‍🍳','Passionné','J\'aime les plats qui demandent du temps')}</div>`;
+  case 'budget':{const v=+d.budget||0;
+    return `<div class="obh"><span class="obe">💶</span><h2>Quel budget pour les repas de la semaine ?</h2><p>Pour ${d.pers} personne${d.pers>1?'s':''}, hors produits ménagers. Les menus restent en dessous.</p></div>
+    <div class="chips">${[30,50,70,100,150].map(b=>`<button class="chip" data-act="obbud" data-v="${b}" aria-pressed="${v===b}">${b} €</button>`).join('')}<button class="chip" data-act="obbud" data-v="0" aria-pressed="${!v}">Pas de budget fixe</button></div>
+    <label class="l" for="ob-bud">Ou un montant précis</label><input class="f" id="ob-bud" type="number" inputmode="decimal" min="0" value="${v&&![30,50,70,100,150].includes(v)?v:''}" placeholder="€ par semaine">`}
+  case 'repas':{const days=f=>JOURS.map((j,i)=>`<button class="chip d" data-act="obday" data-v="${f}|${i}" aria-pressed="${d[f].includes(i)}" aria-label="${f==='midis'?'Midi':'Soir'} ${JL[i]}">${j[0]}</button>`).join('');
+    return `<div class="obh"><span class="obe">📅</span><h2>Quels repas veux-tu prévoir ?</h2><p>Les autres créneaux restent libres (cantine, restaurant…).</p></div>
+    <label class="l">Les midis</label><div class="chips">${days('midis')}</div><label class="l">Les soirs</label><div class="chips">${days('soirs')}</div>`}
+  case 'fin':{const reg=d.regimes.join(', ')||'Je mange de tout';
+    return `<div class="obh"><span class="obe">🎉</span><h2>C'est prêt${d.prenom?', '+esc(d.prenom):''} !</h2><p>L'appli va composer tes premiers menus avec tes réponses. Tu peux tout modifier à tout moment dans Profil.</p></div>
+    <ul class="recap"><li><b>${d.pers}</b> personne${d.pers>1?'s':''} · ${esc(reg)}</li><li>Courses chez <b>${esc(d.magasin||'un supermarché classique')}</b>${+d.budget?', budget '+eur(+d.budget)+' / semaine':''}</li>
+    <li><b>${d.legumes.length}</b> légume${d.legumes.length>1?'s':''} et <b>${d.fruits.length}</b> fruit${d.fruits.length>1?'s':''} que tu aimes</li>
+    ${d.exclus.length||d.eviter?`<li>Jamais : ${esc([...d.exclus.map(id=>EXCLUS[id]?.n),d.eviter].filter(Boolean).join(', '))}</li>`:''}</ul>`}
+  }
+  return '';
+}
+function obHtml(){
+  const o=S.ob,step=OB[o.i],n=OB.length-2,k=Math.min(n,Math.max(0,o.i));
+  const head=o.edit?`<div class="obt"><h2 style="flex:1;font-size:22px">Modifier</h2><button class="ico" data-act="obcancel" aria-label="Fermer">×</button></div>`
+    :`<div class="obt">${o.i>0?'<button class="ico" data-act="obback" aria-label="Question précédente">‹</button>':'<span></span>'}<div class="prog" style="flex:1"><i style="width:${k/n*100}%"></i></div><span class="meta">${step==='bienvenue'||step==='fin'?'':k+' / '+n}</span></div>`;
+  const foot=o.edit?`<div class="obf"><button class="btn ghost" data-act="obcancel">Annuler</button><button class="btn" data-act="obsave">Enregistrer</button></div>`
+    :`<div class="obf">${step==='fin'?'<button class="btn wide" data-act="obgo">Découvrir mes menus</button>':`<button class="btn wide" data-act="obnext">${step==='bienvenue'?'C\'est parti':'Suivant'}</button>`}</div>`;
+  return `${head}<div class="gs"><div class="gc ob">${obBody(step,o.d)}</div></div>${foot}`;
+}
+
+/* ---------- écran d'accueil (connexion, questionnaire) ---------- */
+function gateMode(){
+  const s=store.status;
+  if(s.recovery&&s.email)return 'newpw';
+  if(store.configured()&&!s.email){
+    if(s.status==='deconnecte')return 'auth';
+    if(!store.hadUser())return s.status==='erreur'?'auth':'wait';
+  }
+  if(s.email&&!s.at&&s.status==='sync'&&!prof().onboarded)return 'wait';
+  if(S.ob)return 'ob';
+  if(!prof().onboarded){obInit();return 'ob'}
+  return null;
+}
+function renderGate(g){
+  const el=$('#gate');
+  if(!g){if(!el.hidden){el.hidden=true;el.innerHTML=''}renderGate.k=null;return}
+  const k=g==='ob'?'ob'+S.ob.i+S.ob.edit:g+S.auth.m,same=renderGate.k===k;
+  const sc=el.querySelector('.gs')?.scrollTop||0,keep={};el.querySelectorAll('input.f').forEach(e=>{if(e.id)keep[e.id]=e.value});
+  const foc=document.activeElement&&el.contains(document.activeElement)?document.activeElement.id:null;
+  el.className=g==='ob'?'obm':'';
+  el.innerHTML=g==='auth'?authHtml():g==='newpw'?newPwHtml():g==='ob'?obHtml():`<div class="gs"><div class="gh">${LOGO}<h1>Au menu</h1><p><span class="spin"></span> Connexion…</p></div></div>`;
+  el.hidden=false;
+  if(same){if(g!=='ob')Object.entries(keep).forEach(([i,v])=>{const e=document.getElementById(i);if(e&&!e.value)e.value=v});const s=el.querySelector('.gs');if(s)s.scrollTop=sc;if(foc)document.getElementById(foc)?.focus()}
+  renderGate.k=k;
+}
+
 /* ---------- rendu ---------- */
-const KEEP=['shop-in','q','wish','st-in','st-q','restore','sb-url','sb-key','sb-email','sb-code'];
+const KEEP=['shop-in','q','wish','st-in','st-q','restore'];
 function render(){
-  refresh();renderHead();
+  refresh();
+  const g=gateMode();renderGate(g);if(g)return;
+  renderHead();
   const foc=document.activeElement,fid=foc&&$('#view').contains(foc)?foc.id:null,sel=foc?.selectionStart;
   const keep={};[...KEEP,fid].forEach(i=>{const e=i&&document.getElementById(i);if(e&&'value' in e&&e.type!=='checkbox'&&e.tagName!=='SELECT')keep[i]=e.value});
   const sc=$('#main').scrollTop,same=render.last===S.tab+S.wk;
@@ -572,10 +737,36 @@ const A={
   take:v=>{const x=S.ideas?.[+v];if(!x||x.added)return;const {added,pourquoi,id,...r}=x;
     if(id&&S.recipes[id]){x.added=true;render();return}
     store.set('recipes',uid(),{...r,at:Date.now()});x.added=true;render();toast('Ajoutée à ton carnet')},
-  pday:v=>{const[f,i]=v.split('|'),p=prof(),s=new Set(p[f]);s.has(+i)?s.delete(+i):s.add(+i);saveProf({[f]:[...s].sort()},true)},
-  ptemps:v=>saveProf({temps:+v},true),
-  pniv:v=>saveProf({niveau:v},true),
-  preg:v=>{const s=new Set(prof().regimes);s.has(v)?s.delete(v):s.add(v);saveProf({regimes:[...s]},true)},
+  // questionnaire
+  obnext:()=>{const o=S.ob;obCommit({});o.i=Math.min(OB.length-1,o.i+1);renderGate.k=null;render()},
+  obback:()=>{S.ob.i=Math.max(0,S.ob.i-1);render()},
+  obgo:()=>{obCommit({onboarded:Date.now()});S.ob=null;S.tab='semaine';S.wk=0;try{history.replaceState(null,'','#semaine')}catch{}render();
+    if(wanted(0).length&&!S.prefs[propId()])genEngine();toast('Profil enregistré : voici tes premiers menus')},
+  obedit:v=>{obInit(v,true);render()},
+  obredo:()=>{obInit('bienvenue');render()},
+  obcancel:()=>{S.ob=null;render()},
+  obsave:()=>{obCommit({});S.ob=null;render();toast('Enregistré')},
+  obpers:v=>{S.ob.d.pers=+v;render()},
+  obreg:v=>{const d=S.ob.d;d.regimes=[...d.regimes.filter(r=>!MAIN_REG.includes(r)),...(v?[v]:[])];render()},
+  obres:v=>{S.ob.d.regimes=tog(S.ob.d.regimes,v);render()},
+  obex:v=>{S.ob.d.exclus=tog(S.ob.d.exclus,v);render()},
+  obmag:v=>{S.ob.d.magasin=v;render()},
+  obprod:v=>{const d=S.ob.d,f=PROD[v]?.t==='f'?'fruits':'legumes';d[f]=tog(d[f],v);render()},
+  obclear:v=>{S.ob.d[v]=[];render()},
+  obstyle:v=>{S.ob.d.styles=tog(S.ob.d.styles,v);render()},
+  obtemps:v=>{S.ob.d.temps=+v;render()},
+  obniv:v=>{S.ob.d.niveau=v;render()},
+  obbud:v=>{S.ob.d.budget=+v?String(v):'';render()},
+  obday:v=>{const[f,i]=v.split('|');S.ob.d[f]=tog(S.ob.d[f],+i).sort();render()},
+  // connexion
+  aum:v=>{const e=document.getElementById('au-email')?.value;S.auth={...S.auth,m:v,err:'',msg:'',email:e??S.auth.email};render()},
+  aushow:(v,b)=>{const i=document.getElementById(v);if(!i)return;const show=i.type==='password';i.type=show?'text':'password';b.textContent=show?'Masquer':'Afficher'},
+  nplater:()=>{S.auth.err='';store.endRecovery()},
+  pwsheet:()=>openSheet(sheetHead('Changer mon mot de passe')+`<form id="pw-f">${pwField('pw1','Nouveau mot de passe (8 caractères minimum)','new-password')}${pwField('pw2','Confirme-le','new-password')}<p style="margin-top:18px"><button class="btn wide">Enregistrer</button></p></form>`),
+  // idées et fruits
+  fytake:v=>{const x=S.fy?.[+v];if(!x||x.added)return;const {added,pourquoi,...r}=x;store.set('recipes',uid(),{...r,at:Date.now()});x.added=true;toast('Ajoutée à ton carnet')},
+  fymore:()=>{S.fy=null;render()},
+  addfruit:v=>{const h=shopHas(v);if(h)store.del('shop',h[0]);else store.set('shop',uid(),{n:v,done:false,at:Date.now()})},
   cook:async v=>{S.cook={id:v,i:0};S.view=null;renderCook();try{wake=await navigator.wakeLock?.request('screen')}catch{}},
   step:v=>{if(!S.cook)return;S.cook.i=Math.max(0,S.cook.i+ +v);renderCook()},
   timer:v=>{try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume?.()}catch{}
@@ -589,11 +780,8 @@ const A={
     try{const r=await askJSON('Réponds avec {"ok": true}.',{type:'object',properties:{ok:{type:'boolean'}},required:['ok']});toast(r.ok?'La clé fonctionne':'Réponse inattendue')}
     catch(e){toast(aiError(e)||'Échec du test')}b.disabled=false;b.textContent='Tester'},
   aidel:()=>{setAiCfg({key:''});toast('Clé supprimée de cet appareil');render()},
-  sbsave:()=>{const u=$('#sb-url').value.trim(),k=$('#sb-key').value.trim();if(!/^https:\/\/.+/.test(u)||k.length<20){toast('Vérifie l\'URL et la clé');return}store.saveCfg(u,k)},
-  sbclear:()=>store.clearCfg(),
-  otpback:()=>{S.otp=null;S.authErr='';render()},
   sync:async(v,b)=>{b.disabled=true;b.innerHTML='<span class="spin"></span> Synchronisation…';await store.syncNow();toast(store.status.status==='ok'?'Tout est à jour':'Synchronisation impossible')},
-  logout:()=>store.logout(),
+  logout:async()=>{S.ob=null;S.auth={m:'login',err:'',msg:'',busy:false,email:store.status.email};closeSheet();try{await store.logout()}catch{}render()},
   backup:async()=>{const t=JSON.stringify({app:'au-menu',v:2,at:new Date().toISOString(),data:store.exportAll()});
     try{await navigator.clipboard.writeText(t);toast('Sauvegarde copiée ('+Math.round(t.length/1024)+' Ko)')}catch{toast('Copie refusée par le navigateur')}},
   restore:()=>{const e=$('#restore');let o;try{o=JSON.parse(e.value)}catch{toast('Ce texte n\'est pas une sauvegarde valide');return}
@@ -617,19 +805,27 @@ document.addEventListener('submit',async e=>{
   if(id==='shop-f'){const i=$('#shop-in'),v=i.value.trim();if(!v)return;i.value='';store.set('shop',uid(),{n:v,done:false,at:Date.now()});setTimeout(()=>$('#shop-in')?.focus())}
   if(id==='st-f'){const i=$('#st-in'),q=$('#st-q'),v=i.value.trim();if(!v)return;const qq=q.value.trim();i.value='';q.value='';store.set('stock',uid(),{n:v,q:qq,vite:false,at:Date.now()});setTimeout(()=>$('#st-in')?.focus())}
   if(id==='free-f'){const v=$('#free').value.trim();if(v)setSlot({t:v})}
-  if(id==='mail-f'){const m=$('#sb-email').value.trim();if(!m)return;S.authErr='';
-    try{await store.sendCode(m);S.otp=m;toast('E-mail envoyé')}catch(err){S.authErr=err.message||'Envoi impossible'}render()}
-  if(id==='code-f'){const c=$('#sb-code').value.replace(/\s/g,'');if(!c)return;S.authErr='';
-    try{await store.verify(S.otp,c);S.otp=null;toast('Connecté : synchronisation en cours')}catch(err){S.authErr='Code incorrect ou expiré.';render()}}
+  const mail=()=>{const m=($('#au-email')?.value||'').trim();S.auth.email=m;return m};
+  if(id==='au-f'){const m=mail(),pw=$('#au-pw').value;if(!m||!pw)return;
+    await authRun(async()=>{await store.signIn(m,pw);S.auth.m='login'})}
+  if(id==='su-f'){const m=mail(),pw=$('#su-pw').value;if(!m)return;if(pw.length<8){S.auth.err='Mot de passe trop court : 8 caractères minimum.';render();return}
+    await authRun(async()=>{const now=await store.signUp(m,pw);if(!now){S.auth.m='sent';S.auth.msg=`Un e-mail de confirmation a été envoyé à ${m}. Clique sur le lien qu'il contient, puis connecte-toi ici avec ton mot de passe.`}})}
+  if(id==='fg-f'){const m=mail();if(!m)return;
+    await authRun(async()=>{await store.resetPassword(m);S.auth.m='sent';S.auth.msg=`Un lien a été envoyé à ${m}. Ouvre-le : l'appli te demandera de choisir ton mot de passe.`})}
+  if(id==='np-f'||id==='pw-f'){const a=$(id==='np-f'?'#np-pw':'#pw1').value,b=$(id==='np-f'?'#np-pw2':'#pw2').value;
+    if(a.length<8){toast('8 caractères minimum');return}if(a!==b){toast('Les deux mots de passe sont différents');return}
+    if(id==='np-f')await authRun(async()=>{await store.setPassword(a);toast('Mot de passe enregistré')});
+    else try{await store.setPassword(a);closeSheet();toast('Mot de passe enregistré')}catch(err){toast(authMsg(err))}}
 });
 document.addEventListener('input',e=>{
   const t=e.target,id=t.id;
   if(id==='q'){S.q=t.value;$('#rlist').innerHTML=listHtml()}
   if(id==='pq'){S.pq=t.value;$('#plist').innerHTML=pickList()}
-  if(id==='p-mag')saveProf({magasin:t.value.trim()});
-  if(id==='p-budget')saveProf({budget:t.value});
-  if(id==='p-aime')saveProf({aime:t.value});
-  if(id==='p-eviter')saveProf({eviter:t.value});
+  if(S.ob){const d=S.ob.d;
+    if(id==='ob-prenom')d.prenom=t.value.trim();
+    if(id==='ob-eviter')d.eviter=t.value;
+    if(id==='ob-mag'){d.magasin=t.value.trim();document.querySelectorAll('.mg').forEach(b=>b.setAttribute('aria-pressed','false'))}
+    if(id==='ob-bud'){d.budget=t.value;document.querySelectorAll('[data-act=obbud]').forEach(b=>b.setAttribute('aria-pressed',String(!+t.value&&b.dataset.v==='0')))}}
 });
 document.addEventListener('change',e=>{if(e.target.id==='p-restes')saveProf({restes:e.target.checked},true)});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#sheet').hidden)closeSheet()});

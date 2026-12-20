@@ -1,9 +1,51 @@
 // Moteur de menus intégré : choisit des recettes selon la saison, le frigo,
 // le budget, le magasin, les goûts et la variété. Fonctionne hors ligne, sans IA.
-import { SAISON, MAGASINS, RECETTES } from './data.js';
+import { SAISON, MAGASINS, RECETTES, PRODUITS, MAG_LISTE, GAMMES } from './data.js';
 
-export const norm = s => String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
-  .replace(/œ/g,'oe').replace(/\(.*?\)/g,'').replace(/s\b/g,'').replace(/[^a-z0-9 -]/g,' ').replace(/\s+/g,' ').trim();
+export const norm = s => String(s||'').toLowerCase().replace(/œ/g,'oe').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+  .replace(/\(.*?\)/g,'').replace(/s\b/g,'').replace(/[^a-z0-9 -]/g,' ').replace(/\s+/g,' ').trim();
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+// mot entier, pluriel en -x accepté (poireaux, choux)
+const wordRe = w => new RegExp('(^|[^a-z0-9])'+reEsc(norm(w))+'x?(?=$|[^a-z0-9])');
+const hasWord = (txt,w) => wordRe(w).test(txt);
+
+// ---------- produits aimés et magasin ----------
+export const PROD = Object.fromEntries(PRODUITS.map(p=>[p.id,p]));
+const PKEYS = PRODUITS.flatMap(p=>p.k.map(k=>({id:p.id,k:norm(k),re:wordRe(k)}))).sort((a,b)=>b.k.length-a.k.length);
+// Produits (identifiants du catalogue) présents dans une liste d'ingrédients.
+export function produitsDe(ing){
+  const out=new Set();
+  (ing||[]).forEach(line=>{ let t=' '+norm(line)+' ';
+    for(const x of PKEYS){ if(x.re.test(t)){ out.add(x.id); t=t.replace(x.re,'$1 ') } } });
+  return out;
+}
+export function magasinInfo(m){
+  const k=norm(m); if(!k) return null;
+  const f=MAG_LISTE.find(x=>norm(x.n)===k)||MAG_LISTE.find(x=>k.includes(norm(x.n)));
+  return f?{...f,...GAMMES[f.g]}:{n:m,g:'s',...GAMMES.s};
+}
+// Fruits ou légumes proposés dans le questionnaire selon le magasin (de saison d'abord).
+export function produitsDispo(type,magasin,month){
+  const info=magasinInfo(magasin), ok=info?info.dispo:['b','l','x'];
+  return PRODUITS.filter(p=>p.t===type&&ok.includes(p.d)).map(p=>({...p,saison:p.s.length<12&&p.s.includes(month)}));
+}
+const dispoOk=(id,magasin)=>{ const info=magasinInfo(magasin); return !info||info.dispo.includes(PROD[id]?.d) };
+
+// Aliments que l'on ne mange pas (questionnaire).
+export const EXCLUS = {
+  champignons:{n:'Champignons',w:['champignon','cepe','girolle']},
+  poisson:{n:'Poisson',t:['poisson'],w:['poisson','saumon','cabillaud','thon','colin','merlu','sardine','maquereau','truite','anchoi']},
+  fruitsmer:{n:'Fruits de mer',t:['fruits-mer'],w:['crevette','moule','calamar','saint-jacque','fruits de mer','gambas']},
+  oeufs:{n:'Œufs',t:['oeuf'],w:['oeuf']},
+  coque:{n:'Fruits à coque',w:['noix','noisette','amande','cajou','pistache','pignon']},
+  arachide:{n:'Arachide',w:['cacahuete','arachide']},
+  fromage:{n:'Fromage',w:['fromage','emmental','parmesan','mozzarella','feta','chevre','roquefort','reblochon','comte','gruyere','ricotta','mascarpone','raclette']},
+  epice:{n:'Plats épicés',w:['piment','harissa','chili','curry','sriracha','cayenne']},
+  coriandre:{n:'Coriandre',w:['coriandre']},
+  olives:{n:'Olives',w:['olive noire','olive verte','tapenade']},
+  abats:{n:'Abats, boudin',w:['foie','rognon','tripe','boudin']},
+  alcool:{n:'Alcool en cuisine',w:['vin','biere','cidre','rhum','cognac','calvado']}
+};
 
 const SKEYS = Object.keys(SAISON).sort((a,b)=>b.length-a.length);
 const MEAT = ['porc','boeuf','volaille','agneau'];
@@ -30,7 +72,10 @@ function regimeOk(r,p){
   const t=new Set(r.tags.map(norm)), txt=norm(r.titre+' '+r.ing.join(' '));
   const reg=p.regimes||[];
   const meat=MEAT.some(m=>t.has(m)), fish=t.has('poisson')||t.has('fruits-mer');
+  if(reg.includes('Vegan')&&!t.has('vegan')) return false;
   if(reg.includes('Végétarien')&&(meat||fish)) return false;
+  for(const id of p.exclus||[]){ const x=EXCLUS[id]; if(!x) continue;
+    if((x.t||[]).some(tg=>t.has(norm(tg)))||x.w.some(w=>hasWord(txt,w))) return false }
   if(reg.includes('Pescetarien')&&meat) return false;
   if((reg.includes('Sans porc')||reg.includes('Halal'))&&(t.has('porc')||/lardon|jambon|chorizo|saucisse|poitrine|bacon/.test(txt))) return false;
   if(reg.includes('Sans gluten')&&t.has('gluten')) return false;
@@ -51,12 +96,21 @@ const hay=r=>norm(r.titre+' '+r.tags.join(' ')+' '+r.ing.join(' '));
 const protein=r=>PROT.find(p=>r.tags.map(norm).includes(p))||(r.tags.includes('vegan')?'veg':'autre');
 
 function analyse(r,month,stockKeys){
-  const inS=[],outS=[],used=[];
+  const inS=[],outS=[],used=[],fresh=[];
   r.ing.forEach(i=>{
-    const p=produit(i); if(p){ (SAISON[p].includes(month)?inS:outS).push(p) }
+    const ids=produitsDe([i]);
+    if(ids.size) ids.forEach(id=>{ const x=PROD[id], n=x.n.toLowerCase(); fresh.push(n); if(x.s.length<12) (x.s.includes(month)?inS:outS).push(n) });
+    else { const p=produit(i); if(p){ fresh.push(p); (SAISON[p].includes(month)?inS:outS).push(p) } }
     const k=norm(i); stockKeys.forEach(s=>{ if(s.k.length>2&&k.includes(s.k)&&!used.includes(s)) used.push(s) });
   });
-  return {inS:[...new Set(inS)],outS:[...new Set(outS)],used};
+  return {inS:[...new Set(inS)],outS:[...new Set(outS)],used,fresh:[...new Set(fresh)],prod:produitsDe(r.ing)};
+}
+// Bonus selon les fruits et légumes aimés, malus si un produit est introuvable dans le magasin.
+function gout(r,p){
+  const liked=new Set([...(p.legumes||[]),...(p.fruits||[])]), a=r._a;
+  const love=[...a.prod].filter(id=>liked.has(id));
+  const miss=p.magasin?[...a.prod].filter(id=>!dispoOk(id,p.magasin)):[];
+  return {love,miss,s:Math.min(3,love.length)*2.2-2.5*miss.length};
 }
 
 /**
@@ -67,9 +121,9 @@ export function planWeek(ctx){
   const p=ctx.profile, f=storeFactor(p.magasin), month=ctx.month;
   const stockKeys=(ctx.stock||[]).map(s=>({n:s.n,k:norm(s.n),vite:!!s.vite}));
   const recent=new Set((ctx.recent||[]).map(norm));
-  const wish=wishParse(ctx.wish||''), aime=words(p.aime);
+  const wish=wishParse(ctx.wish||''), aime=words([p.aime,...(p.styles||[])].join(' '));
   const all=pool(ctx.recipes).filter(r=>regimeOk(r,p)&&!wish.no.some(w=>hay(r).includes(w)));
-  all.forEach(r=>{ r._a=analyse(r,month,stockKeys); r._h=hay(r); r._p=protein(r) });
+  all.forEach(r=>{ r._a=analyse(r,month,stockKeys); r._h=hay(r); r._p=protein(r); r._g=gout(r,p) });
   const budget=+p.budget||0, perMeal=budget?budget/Math.max(1,(p.midis||[]).length+(p.soirs||[]).length):0;
   const costFor=r=>(+r.cout||0)*f*ctx.pers/(+r.portions||4);
   const chosen=[], usedFresh={}, protCount={}, wishLeft=new Set(wish.yes);
@@ -80,7 +134,7 @@ export function planWeek(ctx){
     if(!weekend&&lim<90&&(+r.temps||30)>lim) return -1e9;
     let s=Math.random()*1.5;
     const a=r._a;
-    s+=2*a.inS.length-3.5*a.outS.length;
+    s+=2*a.inS.length-3.5*a.outS.length+r._g.s;
     a.used.forEach(u=>{ s+=u.vite?4.5:2.5 });
     aime.forEach(w=>{ if(r._h.includes(w)) s+=1.8 });
     wishLeft.forEach(w=>{ if(r._h.includes(w)) s+=5 });
@@ -93,12 +147,12 @@ export function planWeek(ctx){
     const pc=protCount[r._p]||0; s-=pc>=1?2.2*pc:0;
     if((p.regimes||[]).includes('Flexitarien')&&MEAT.includes(r._p)&&chosen.filter(c=>MEAT.includes(c.r._p)).length>=3) s-=6;
     const last=chosen[chosen.length-1]; if(last&&last.r._p===r._p) s-=2;
-    let syn=0; r.ing.forEach(i=>{ const pr=produit(i); if(pr&&usedFresh[pr]) syn++ }); s+=Math.min(3,syn)*1.2;
+    const syn=a.fresh.filter(n=>usedFresh[n]&&!['oignon','ail','citron'].includes(n)).length; s+=Math.min(3,syn)*1.2;
     return s;
   }
   function take(slot,r){
     chosen.push({slot,r}); protCount[r._p]=(protCount[r._p]||0)+1;
-    r.ing.forEach(i=>{ const pr=produit(i); if(pr) usedFresh[pr]=(usedFresh[pr]||[]).concat(r.titre) });
+    r._a.fresh.filter(n=>!['oignon','ail','citron'].includes(n)).forEach(n=>{ usedFresh[n]=(usedFresh[n]||[]).concat(r.titre) });
     wishLeft.forEach(w=>{ if(r._h.includes(w)) wishLeft.delete(w) });
   }
   const best=(slot,ex)=>{ let b=null,bs=-1e8; for(const r of all){ const s=score(r,slot,ex); if(s>bs){bs=s;b=r} } return b };
@@ -127,6 +181,7 @@ export function swapOne(ctx,creneau,keepTitles,current){
 
 function reasons(r,cost,perMeal){
   const out=[];
+  if(r._g?.love.length) out.push('tu aimes : '+r._g.love.slice(0,3).map(id=>PROD[id].n.toLowerCase()).join(', '));
   if(r._a.used.length) out.push('utilise ton frigo : '+r._a.used.map(u=>u.n).join(', '));
   if(r._a.inS.length) out.push('de saison : '+r._a.inS.slice(0,2).join(', '));
   if(perMeal&&cost<perMeal*0.75) out.push('petit prix');
@@ -172,4 +227,21 @@ export function fridgeIdeas(ctx,envies){
     titre:r.titre,temps:+r.temps||'',portions:+r.portions||4,tags:(r.tags||[]).slice(0,3),ing:r.ing,etapes:r.etapes||[],cout:+r.cout||0,
     pourquoi:'utilise '+a.used.map(u=>u.n).join(', '),id:r.base?'':r.id
   }));
+}
+
+// Idées de recettes de la base selon les goûts, la saison et le magasin (onglet Recettes).
+export function pourToi(ctx,n=6){
+  const p=ctx.profile, mine=new Set((ctx.recipes||[]).map(r=>norm(r.titre)));
+  return pool([]).filter(r=>!mine.has(norm(r.titre))&&regimeOk(r,p)).map(r=>{
+    r._a=analyse(r,ctx.month,[]); r._g=gout(r,p);
+    const s=r._g.s+1.2*r._a.inS.length-2*r._a.outS.length+Math.random()*0.8;
+    return {r,s};
+  }).sort((a,b)=>b.s-a.s).slice(0,n).map(({r})=>({
+    titre:r.titre,temps:+r.temps||'',portions:+r.portions||4,tags:(r.tags||[]).filter(t=>!['lactose','gluten','oeuf','lactose-free','sans-cuisson'].includes(t)).slice(0,3),
+    ing:r.ing,etapes:r.etapes||[],cout:+r.cout||0,pourquoi:reasons(r,0,0)
+  }));
+}
+// Fruits aimés, de saison et vendus dans le magasin (onglet Courses).
+export function fruitsDuMoment(p,month){
+  return (p.fruits||[]).map(id=>PROD[id]).filter(x=>x&&x.s.includes(month)&&dispoOk(x.id,p.magasin));
 }
